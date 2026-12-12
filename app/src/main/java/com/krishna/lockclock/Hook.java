@@ -1,7 +1,6 @@
 package com.krishna.lockclock;
 
-import android.view.MotionEvent;
-import android.view.View;
+import android.app.Activity;
 import android.view.ViewGroup;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -10,50 +9,60 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 
+/** System UI only displays the saved layout; all editing happens in Xiaomi's lock screen editor. */
 public class Hook implements IXposedHookLoadPackage {
     private static final String CONTAINER = "com.android.keyguard.clock.KeyguardClockContainer";
-    private static final String WINDOW = "com.android.systemui.shade.NotificationShadeWindowView";
 
     @Override
     public void handleLoadPackage(LoadPackageParam lp) {
-        if (!"com.android.systemui".equals(lp.packageName)) return;
-        final ClockEditor editor = new ClockEditor();
-        XposedBridge.log("LockClock 1.1: loaded in System UI");
+        if ("com.android.systemui".equals(lp.packageName)) systemUi(lp);
+        if ("com.miui.aod".equals(lp.packageName)) editor(lp);
+    }
+
+    private void systemUi(LoadPackageParam lp) {
+        XposedBridge.log("LockClock 2.0: loaded in System UI");
+        final LockScreen screen = new LockScreen();
         try {
             XposedHelpers.findAndHookMethod(CONTAINER, lp.classLoader, "onAttachedToWindow", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
-                    editor.attach((ViewGroup) p.thisObject);
+                    screen.attach((ViewGroup) p.thisObject);
                 }
             });
         } catch (Throwable t) {
             XposedBridge.log("LockClock: clock hook failed: " + t);
         }
         try {
-            XposedHelpers.findAndHookMethod(WINDOW, lp.classLoader, "dispatchTouchEvent", MotionEvent.class, new XC_MethodHook() {
+            XposedHelpers.findAndHookMethod(CONTAINER, lp.classLoader, "getClockBottom", new XC_MethodHook() {
                 @Override
-                protected void beforeHookedMethod(MethodHookParam p) {
+                protected void afterHookedMethod(MethodHookParam p) {
+                    Object r = p.getResult();
+                    if (r instanceof Integer) p.setResult(screen.adjustBottom((Integer) r));
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log("LockClock: notification hook failed: " + t);
+        }
+    }
+
+    private void editor(LoadPackageParam lp) {
+        XposedBridge.log("LockClock 2.0: loaded in lock screen editor");
+        try {
+            final Class<?> clockType = XposedHelpers.findClass("com.miui.clock.MiuiClockController$IClockView", lp.classLoader);
+            XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    String name = p.thisObject.getClass().getName();
+                    if (!name.startsWith("com.miui.keyguard.editor.") || !name.contains("EditorActivity")) return;
                     try {
-                        if (editor.onTouch((View) p.thisObject, (MotionEvent) p.args[0])) p.setResult(true);
+                        EditorOverlay.attach((Activity) p.thisObject, clockType);
                     } catch (Throwable t) {
                         XposedBridge.log(t);
                     }
                 }
             });
         } catch (Throwable t) {
-            XposedBridge.log("LockClock: touch hook failed: " + t);
-        }
-        try {
-            // Lets notifications follow the clock. Optional: v1 still works without it.
-            XposedHelpers.findAndHookMethod(CONTAINER, lp.classLoader, "getClockBottom", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam p) {
-                    Object r = p.getResult();
-                    if (r instanceof Integer) p.setResult(editor.adjustBottom((Integer) r));
-                }
-            });
-        } catch (Throwable t) {
-            XposedBridge.log("LockClock: notification hook failed: " + t);
+            XposedBridge.log("LockClock: editor hook failed: " + t);
         }
     }
 }
