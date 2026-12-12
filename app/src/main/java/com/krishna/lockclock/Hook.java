@@ -18,6 +18,7 @@ public class Hook implements IXposedHookLoadPackage {
     public void handleLoadPackage(LoadPackageParam lp) {
         if (!"com.android.systemui".equals(lp.packageName)) return;
         final ClockEditor editor = new ClockEditor();
+        XposedBridge.log("LockClock 1.1: loaded in System UI");
         try {
             XposedHelpers.findAndHookMethod(CONTAINER, lp.classLoader, "onAttachedToWindow", new XC_MethodHook() {
                 @Override
@@ -25,6 +26,10 @@ public class Hook implements IXposedHookLoadPackage {
                     editor.attach((ViewGroup) p.thisObject);
                 }
             });
+        } catch (Throwable t) {
+            XposedBridge.log("LockClock: clock hook failed: " + t);
+        }
+        try {
             XposedHelpers.findAndHookMethod(WINDOW, lp.classLoader, "dispatchTouchEvent", MotionEvent.class, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
@@ -35,6 +40,10 @@ public class Hook implements IXposedHookLoadPackage {
                     }
                 }
             });
+        } catch (Throwable t) {
+            XposedBridge.log("LockClock: touch hook failed: " + t);
+        }
+        try {
             // Lets notifications follow the clock. Optional: v1 still works without it.
             XposedHelpers.findAndHookMethod(CONTAINER, lp.classLoader, "getClockBottom", new XC_MethodHook() {
                 @Override
@@ -44,7 +53,7 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable t) {
-            XposedBridge.log("LockClock: hook failed: " + t);
+            XposedBridge.log("LockClock: notification hook failed: " + t);
         }
     }
 }

@@ -58,6 +58,7 @@ final class ClockEditor {
         sy = prefs.getFloat("sy", 1);
         c.getViewTreeObserver().removeOnPreDrawListener(preDraw);
         c.getViewTreeObserver().addOnPreDrawListener(preDraw);
+        XposedBridge.log("LockClock: clock container attached, clock=" + describe(clock()));
     }
 
     private View clock() {
@@ -66,6 +67,10 @@ final class ClockEditor {
         if (controller == null) return null;
         Object v = XposedHelpers.getObjectField(controller, "mClockView");
         return v instanceof View ? (View) v : null;
+    }
+
+    private static String describe(View v) {
+        return v == null ? "none" : v.getClass().getName() + " " + v.getWidth() + "x" + v.getHeight();
     }
 
     private boolean customised() {
@@ -177,8 +182,11 @@ final class ClockEditor {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 cancelPending();
-                if (!lockScreenIdle()) return false;
+                boolean idle = lockScreenIdle();
                 RectF r = screenBounds();
+                XposedBridge.log("LockClock: touch " + (int) e.getRawX() + "," + (int) e.getRawY() + " idle=" + idle
+                        + " clock=" + describe(clock()) + " bounds=" + (r == null ? "none" : r.toShortString()));
+                if (!idle) return false;
                 if (r == null || !r.contains(e.getRawX(), e.getRawY())) return false;
                 down = MotionEvent.obtain(e);
                 pending = this::startEditing;
@@ -216,6 +224,7 @@ final class ClockEditor {
             replaying = false;
             cancel.recycle();
         }
+        XposedBridge.log("LockClock: edit mode opened");
         overlay = new Overlay(window.getContext());
         ((ViewGroup) window).addView(overlay, new ViewGroup.LayoutParams(-1, -1));
         window.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
