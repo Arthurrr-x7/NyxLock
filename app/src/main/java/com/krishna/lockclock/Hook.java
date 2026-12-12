@@ -1,6 +1,7 @@
 package com.krishna.lockclock;
 
 import android.app.Activity;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -20,8 +21,14 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     private void systemUi(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 2.0: loaded in System UI");
-        final LockScreen screen = new LockScreen();
+        XposedBridge.log("LockClock 3.0: loaded in System UI");
+        final LockScreen screen;
+        try {
+            screen = new LockScreen(clockType(lp));
+        } catch (Throwable t) {
+            XposedBridge.log("LockClock: clock class missing: " + t);
+            return;
+        }
         try {
             XposedHelpers.findAndHookMethod(CONTAINER, lp.classLoader, "onAttachedToWindow", new XC_MethodHook() {
                 @Override
@@ -45,17 +52,32 @@ public class Hook implements IXposedHookLoadPackage {
         }
     }
 
+    private static Class<?> clockType(LoadPackageParam lp) {
+        return XposedHelpers.findClass("com.miui.clock.MiuiClockController$IClockView", lp.classLoader);
+    }
+
     private void editor(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 2.0: loaded in lock screen editor");
+        XposedBridge.log("LockClock 3.0: loaded in lock screen editor");
         try {
-            final Class<?> clockType = XposedHelpers.findClass("com.miui.clock.MiuiClockController$IClockView", lp.classLoader);
+            final Class<?> clockType = clockType(lp);
             XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
                     String name = p.thisObject.getClass().getName();
                     if (!name.startsWith("com.miui.keyguard.editor.") || !name.contains("EditorActivity")) return;
                     try {
-                        EditorOverlay.attach((Activity) p.thisObject, clockType);
+                        Editor.attach((Activity) p.thisObject, clockType);
+                    } catch (Throwable t) {
+                        XposedBridge.log(t);
+                    }
+                }
+            });
+            XposedHelpers.findAndHookMethod(Activity.class, "dispatchTouchEvent", MotionEvent.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        Editor editor = Editor.of((Activity) p.thisObject);
+                        if (editor != null && editor.onActivityTouch((MotionEvent) p.args[0])) p.setResult(true);
                     } catch (Throwable t) {
                         XposedBridge.log(t);
                     }

@@ -3,92 +3,129 @@ package com.krishna.lockclock;
 import android.content.Context;
 import android.graphics.Matrix;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.widget.TextView;
 
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.WeakHashMap;
 
+import de.robv.android.xposed.XposedBridge;
+
 /**
- * Position and size of the clock, shared by both apps through one secure setting.
- * The offsets are fractions of the clock view's size, so they also fit the scaled editor preview.
+ * The saved clock style, shared by both apps through one secure setting.
+ * Only the digit views are changed; the date and other text stay as MIUI draws them.
  */
 final class Layout {
-    static final String KEY = "lockclock_layout";
-    float dx, dy, sx = 1, sy = 1;
-    private final WeakHashMap<View, Matrix> applied = new WeakHashMap<>();
+    static final String KEY = "lockclock_layout2";
+    float dx, dy, sx = 1, sy = 1; // offsets are fractions of the clock view, so they fit the scaled preview too
+    int weight;                   // 0 keeps the font's own weight
+    String font = "";             // "" keeps the style's own font, otherwise a font file path
 
-    void load(Context c) {
+    /** A digit view and the whole clock layer it belongs to. */
+    static final class Digit {
+        final TextView view;
+        final View piece;
+
+        Digit(TextView view, View piece) {
+            this.view = view;
+            this.piece = piece;
+        }
+    }
+
+    private static final class Font {
+        Typeface original, set;
+        String originalVariation, key;
+    }
+
+    private final WeakHashMap<View, Font> fonts = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> moved = new WeakHashMap<>();
+    private final HashMap<String, Typeface> cache = new HashMap<>();
+
+    String encode() {
+        return dx + "," + dy + "," + sx + "," + sy + "," + weight + "," + font;
+    }
+
+    void decode(String s) {
         reset();
+        if (s == null) return;
         try {
-            String s = Settings.Secure.getString(c.getContentResolver(), KEY);
-            if (s == null) return;
-            String[] p = s.split(",");
+            String[] p = s.split(",", 6);
             float a = Float.parseFloat(p[0]), b = Float.parseFloat(p[1]);
             float x = Float.parseFloat(p[2]), y = Float.parseFloat(p[3]);
+            int w = Integer.parseInt(p[4]);
             dx = a;
             dy = b;
             sx = x;
             sy = y;
+            weight = w;
+            font = p[5];
         } catch (RuntimeException ignored) {
-            // a damaged value just means the stock layout
+            // a damaged value just means the stock style
         }
     }
 
-    boolean save(Context c) {
-        return Settings.Secure.putString(c.getContentResolver(), KEY, dx + "," + dy + "," + sx + "," + sy);
+    static String read(Context c) {
+        return Settings.Secure.getString(c.getContentResolver(), KEY);
+    }
+
+    void save(Context c) {
+        try {
+            boolean ok = Settings.Secure.putString(c.getContentResolver(), KEY, encode());
+            XposedBridge.log("LockClock: saved " + encode() + " ok=" + ok);
+        } catch (Throwable t) {
+            XposedBridge.log("LockClock: save failed: " + t);
+        }
     }
 
     void reset() {
         dx = dy = 0;
         sx = sy = 1;
+        weight = 0;
+        font = "";
     }
 
-    boolean customised() {
+    boolean moved() {
         return dx != 0 || dy != 0 || sx != 1 || sy != 1;
     }
 
-    /**
-     * Depth wallpapers split the clock into several layers (hours in one, minutes in another).
-     * All of them are scaled around one shared point so they stay together.
-     */
-    void apply(List<View> pieces) {
-        RectF all = union(pieces);
-        for (View v : pieces) {
-            Matrix m = null;
-            if (customised() && all != null) {
-                float[] o = origin(v);
-                m = new Matrix();
-                m.setScale(sx, sy, all.centerX() - o[0], all.top - o[1]);
-                m.postTranslate(dx * v.getWidth(), dy * v.getHeight());
-                for (ViewParent p = v.getParent(); p instanceof ViewGroup; p = p.getParent()) {
-                    if (((ViewGroup) p).getClipChildren()) ((ViewGroup) p).setClipChildren(false);
-                }
-            }
-            // setAnimationMatrix schedules a redraw, so only call it when something changed
-            Matrix old = applied.get(v);
-            if (m == null ? old == null : m.equals(old)) continue;
-            v.setAnimationMatrix(m);
-            applied.put(v, m);
+    static List<Digit> find(View root, Class<?> clockType) {
+        List<Digit> out = new ArrayList<>();
+        collect(root, clockType, null, out);
+        return out;
+    }
+
+    private static void collect(View v, Class<?> clockType, View piece, List<Digit> out) {
+        if (v.getVisibility() != View.VISIBLE) return;
+        if (piece == null && clockType.isInstance(v)) {
+            // the small clocks shown next to notifications keep their stock place
+            String name = v.getClass().getSimpleName();
+            if (name.contains("Notification") || name.contains("Small")) return;
+            piece = v;
+        }
+        if (piece != null && v instanceof TextView && isDigits((TextView) v)) {
+            out.add(new Digit((TextView) v, piece));
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collect(g.getChildAt(i), clockType, piece, out);
         }
     }
 
-    /** Untransformed bounds of everything the pieces draw, in layout coordinates. */
-    static RectF union(List<View> pieces) {
-        RectF all = new RectF();
-        for (View v : pieces) {
-            RectF r = content(v);
-            if (r.isEmpty()) continue;
-            float[] o = origin(v);
-            r.offset(o[0], o[1]);
-            all.union(r);
-        }
-        return all.isEmpty() ? null : all;
+    private static boolean isDigits(TextView v) {
+        CharSequence text = v.getText();
+        if (v.getWidth() == 0 || text == null || text.length() == 0) return false;
+        if (v.getClass().getName().equals("com.miui.clock.MiuiTextGlassView")) return true;
+        return text.toString().matches("[0-9:∶ \\n]+");
     }
 
-    private static float[] origin(View v) {
+    static float[] origin(View v) {
         float x = 0, y = 0;
         while (true) {
             x += v.getLeft() + v.getTranslationX();
@@ -100,24 +137,89 @@ final class Layout {
         }
     }
 
-    /** Bounds of what one clock piece draws, in its own coordinates. */
-    static RectF content(View piece) {
-        RectF out = new RectF();
-        collect(piece, 0, 0, piece, out);
-        return out;
+    /** Untransformed bounds of all digits, in layout coordinates. */
+    static RectF union(List<Digit> digits) {
+        RectF all = new RectF();
+        for (Digit d : digits) {
+            float[] o = origin(d.view);
+            all.union(o[0], o[1], o[0] + d.view.getWidth(), o[1] + d.view.getHeight());
+        }
+        return all.isEmpty() ? null : all;
     }
 
-    private static void collect(View v, float x, float y, View root, RectF out) {
-        if (v.getVisibility() != View.VISIBLE || v.getAlpha() == 0) return;
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                View ch = g.getChildAt(i);
-                collect(ch, x + ch.getLeft() + ch.getTranslationX(), y + ch.getTop() + ch.getTranslationY(), root, out);
+    /** Safe to call every frame: nothing is touched unless it differs from what is wanted. */
+    void apply(List<Digit> digits) {
+        RectF all = union(digits);
+        for (Digit d : digits) {
+            applyFont(d.view);
+            Matrix m = null;
+            if (moved() && all != null) {
+                float[] o = origin(d.view);
+                m = new Matrix();
+                // one shared pivot keeps hour and minute layers together
+                m.setScale(sx, sy, all.centerX() - o[0], all.top - o[1]);
+                m.postTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
+                for (ViewParent p = d.view.getParent(); p instanceof ViewGroup; p = p.getParent()) {
+                    if (((ViewGroup) p).getClipChildren()) ((ViewGroup) p).setClipChildren(false);
+                }
+            } else if (!moved.containsKey(d.view)) {
+                continue;
             }
-        } else if (v.getWidth() > 0 && v.getHeight() > 0
-                && !(v.getWidth() >= root.getWidth() * 0.98f && v.getHeight() >= root.getHeight() * 0.9f)) {
-            out.union(x, y, x + v.getWidth(), y + v.getHeight()); // full-screen backgrounds are skipped above
+            // compare with the view itself: MIUI's animations can clear the matrix behind our back
+            if (!Objects.equals(m, d.view.getAnimationMatrix())) d.view.setAnimationMatrix(m);
+            if (m == null) moved.remove(d.view);
+            else moved.put(d.view, true);
         }
+    }
+
+    private void applyFont(TextView v) {
+        Font f = fonts.get(v);
+        if (font.isEmpty() && weight == 0) {
+            if (f != null) {
+                restore(v, f);
+                fonts.remove(v);
+            }
+            return;
+        }
+        String key = font + "|" + weight;
+        boolean changedByMiui = f != null && v.getTypeface() != f.set;
+        if (f != null && !changedByMiui && key.equals(f.key)) return;
+        if (f == null) f = new Font();
+        else if (!changedByMiui) restore(v, f);
+        f.original = v.getTypeface();
+        f.originalVariation = v.getFontVariationSettings();
+        String variation = weight == 0 ? null : "'wght' " + weight;
+        try {
+            if (!font.isEmpty()) {
+                v.setFontVariationSettings(null);
+                v.setTypeface(typeface(variation));
+            } else {
+                v.setFontVariationSettings(null);
+                v.setFontVariationSettings(variation);
+            }
+        } catch (RuntimeException e) {
+            XposedBridge.log("LockClock: font failed: " + e);
+        }
+        f.set = v.getTypeface();
+        f.key = key;
+        fonts.put(v, f);
+    }
+
+    private Typeface typeface(String variation) {
+        String key = font + "|" + variation;
+        Typeface t = cache.get(key);
+        if (t == null) {
+            Typeface.Builder b = new Typeface.Builder(new File(font));
+            if (variation != null) b.setFontVariationSettings(variation);
+            t = b.build();
+            cache.put(key, t);
+        }
+        return t;
+    }
+
+    private static void restore(TextView v, Font f) {
+        v.setFontVariationSettings(null);
+        v.setTypeface(f.original);
+        if (f.originalVariation != null) v.setFontVariationSettings(f.originalVariation);
     }
 }
