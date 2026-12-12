@@ -18,10 +18,11 @@ import java.util.Objects;
 import java.util.WeakHashMap;
 
 import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
 
 /**
  * The saved clock style, shared by both apps through one secure setting.
- * Only the digit views are changed; the date and other text stay as MIUI draws them.
+ * The digits are moved, stretched and restyled. The date moves along with them but keeps its size.
  */
 final class Layout {
     static final String KEY = "lockclock_layout2";
@@ -147,6 +148,65 @@ final class Layout {
         return all.isEmpty() ? null : all;
     }
 
+    /** The date views of every clock layer that holds digits. */
+    static List<View> dates(List<Digit> digits) {
+        List<View> pieces = new ArrayList<>(), out = new ArrayList<>();
+        for (Digit d : digits) if (!pieces.contains(d.piece)) pieces.add(d.piece);
+        for (View piece : pieces) {
+            for (String type : new String[]{"DATE", "FULL_DATE", "FULL_DATE_WEEK", "WEEK", "FULL_WEEK"}) {
+                try {
+                    ClassLoader loader = piece.getClass().getClassLoader();
+                    @SuppressWarnings({"unchecked", "rawtypes"})
+                    Object value = Enum.valueOf((Class) loader.loadClass("com.miui.clock.module.ClockViewType"), type);
+                    Object v = XposedHelpers.callMethod(piece, "getIClockView", value);
+                    if (v instanceof View) addDate((View) v, digits, out);
+                } catch (Throwable ignored) {
+                    // not every clock style has every part
+                }
+            }
+            findDates(piece, digits, out);
+        }
+        return out;
+    }
+
+    private static void findDates(View v, List<Digit> digits, List<View> out) {
+        if (v.getVisibility() != View.VISIBLE) return;
+        boolean date = v.getClass().getSimpleName().contains("TextAreaView")
+                || v instanceof TextView && String.valueOf(((TextView) v).getText())
+                        .matches("(?si).*\\b(mon|tue|wed|thu|fri|sat|sun)([a-z]*day)?\\b.*");
+        if (date) {
+            addDate(v, digits, out);
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) findDates(g.getChildAt(i), digits, out);
+        }
+    }
+
+    /** Skips anything that contains digits or is already covered, so nothing gets moved twice. */
+    private static void addDate(View v, List<Digit> digits, List<View> out) {
+        if (v.getVisibility() != View.VISIBLE || v.getWidth() == 0) return;
+        for (Digit d : digits) if (within(d.view, v) || within(v, d.view)) return;
+        for (View other : out) if (within(v, other) || within(other, v)) return;
+        out.add(v);
+    }
+
+    private static boolean within(View child, View parent) {
+        if (child == parent) return true;
+        for (ViewParent p = child.getParent(); p != null; p = p.getParent()) if (p == parent) return true;
+        return false;
+    }
+
+    /** How far a date moves, in layout units: it follows the edge of the digits it is lined up with. */
+    float[] dateShift(View date, RectF box, View layer) {
+        float[] o = origin(date);
+        float centreX = o[0] + date.getWidth() / 2f, centreY = o[1] + date.getHeight() / 2f;
+        float side = centreX - box.centerX();
+        float edge = Math.abs(side) < box.width() * 0.08f ? box.centerX() : side < 0 ? box.left : box.right;
+        return new float[]{
+                (sx - 1) * (edge - box.centerX()) + dx * layer.getWidth(),
+                (centreY < box.top ? 0 : (sy - 1) * box.height()) + dy * layer.getHeight()};
+    }
+
     /** Safe to call every frame: nothing is touched unless it differs from what is wanted. */
     void apply(List<Digit> digits) {
         RectF all = union(digits);
@@ -169,6 +229,23 @@ final class Layout {
             if (!Objects.equals(m, d.view.getAnimationMatrix())) d.view.setAnimationMatrix(m);
             if (m == null) moved.remove(d.view);
             else moved.put(d.view, true);
+        }
+        if (all == null) return;
+        for (View date : dates(digits)) {
+            Matrix m = null;
+            if (moved()) {
+                float[] shift = dateShift(date, all, digits.get(0).piece);
+                m = new Matrix();
+                m.setTranslate(shift[0], shift[1]);
+                for (ViewParent p = date.getParent(); p instanceof ViewGroup; p = p.getParent()) {
+                    if (((ViewGroup) p).getClipChildren()) ((ViewGroup) p).setClipChildren(false);
+                }
+            } else if (!moved.containsKey(date)) {
+                continue;
+            }
+            if (!Objects.equals(m, date.getAnimationMatrix())) date.setAnimationMatrix(m);
+            if (m == null) moved.remove(date);
+            else moved.put(date, true);
         }
     }
 

@@ -21,7 +21,7 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     private void systemUi(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 3.1: loaded in System UI");
+        XposedBridge.log("LockClock 4.0: loaded in System UI");
         final LockScreen screen;
         try {
             screen = new LockScreen(clockType(lp));
@@ -57,7 +57,20 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     private void editor(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 3.1: loaded in lock screen editor");
+        XposedBridge.log("LockClock 4.0: loaded in lock screen editor");
+        try {
+            // Xiaomi's own Font tab: add our fonts and width slider to it
+            Class<?> fontTab = XposedHelpers.findClass("com.miui.keyguard.editor.view.FontFilterView", lp.classLoader);
+            int n = XposedBridge.hookAllMethods(fontTab, "setFontFilterData", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    FontSection.addTo((ViewGroup) p.thisObject);
+                }
+            }).size();
+            XposedBridge.log("LockClock: font tab hook x" + n);
+        } catch (Throwable t) {
+            XposedBridge.log("LockClock: font tab hook failed: " + t);
+        }
         try {
             final Class<?> clockType = clockType(lp);
             XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {

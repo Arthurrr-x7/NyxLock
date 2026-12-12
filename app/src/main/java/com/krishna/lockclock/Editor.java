@@ -1,51 +1,45 @@
 package com.krishna.lockclock;
 
 import android.app.Activity;
-import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.fonts.SystemFonts;
-import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
-import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.TreeMap;
+import java.util.WeakHashMap;
 
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * Adds a frame with a corner handle around the clock in Xiaomi's own editor:
- * drag inside to move, drag the handle to resize, tap "Aa" for font, width and weight.
- * A plain tap still goes to the editor. Changes are saved as soon as the finger lifts.
+ * Uses the editor's own box around the time: it follows the clock, can be dragged, and gets a corner
+ * handle for resizing. A plain tap still opens Xiaomi's sheet. Changes are saved when the finger lifts.
  */
 final class Editor extends View {
-    private static final int NONE = 0, PENDING = 1, MOVE = 2, RESIZE = 3, BUTTON = 4;
+    private static final int NONE = 0, PENDING = 1, MOVE = 2, RESIZE = 3;
+    private static final String STOCK_BOX = "com.miui.keyguard.editor.view.KgFrame";
+    private static WeakReference<Editor> current = new WeakReference<>(null);
 
     private final Activity activity;
     private final ViewGroup decor;
     private final Class<?> clockType;
-    private final Layout layout = new Layout();
+    final Layout layout = new Layout();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF frame = new RectF(), button = new RectF(); // screen coordinates
-    private final List<String> fontPaths = new ArrayList<>();
+    private final RectF frame = new RectF(), digitsOnScreen = new RectF(); // screen coordinates
+    private boolean stockBox; // the frame is Xiaomi's own box, so we only draw the handle
+    /** Per box: the bounds the editor laid out, then the bounds we last gave it. */
+    private final WeakHashMap<View, Rect[]> boxes = new WeakHashMap<>();
     private String entry; // the style to go back to if Cancel is tapped
-    private LinearLayout panel;
-    private TextView fontName;
-    private SeekBar widthBar, weightBar;
     private int mode;
     private float downX, downY, lastX, lastY, rawDx, rawDy;
     private boolean snapX, snapY; // the clock is being held on a centre line
@@ -53,11 +47,18 @@ final class Editor extends View {
 
     static void attach(Activity activity, Class<?> clockType) {
         ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
-        if (of(activity) != null) return;
-        Editor editor = new Editor(activity, decor, clockType);
-        editor.setElevation(editor.dp(20));
-        decor.addView(editor, new FrameLayout.LayoutParams(-1, -1));
-        XposedBridge.log("LockClock: editor frame added to " + activity.getClass().getSimpleName());
+        Editor editor = of(activity);
+        if (editor == null) {
+            editor = new Editor(activity, decor, clockType);
+            editor.setElevation(editor.dp(20));
+            decor.addView(editor, new FrameLayout.LayoutParams(-1, -1));
+            XposedBridge.log("LockClock: editor attached to " + activity.getClass().getSimpleName());
+        }
+        current = new WeakReference<>(editor);
+    }
+
+    static Editor current() {
+        return current.get();
     }
 
     static Editor of(Activity activity) {
@@ -83,33 +84,151 @@ final class Editor extends View {
         });
     }
 
+    /** Called by the controls in Xiaomi's sheet. */
+    void changed() {
+        refresh();
+        layout.save(activity);
+    }
+
     private float dp(float v) {
         return v * getResources().getDisplayMetrics().density;
     }
 
-    /** Keeps the preview styled and the frame around it. */
-    private void refresh() {
-        List<Layout.Digit> digits = Layout.find(decor, clockType);
-        layout.apply(digits);
-        RectF next = new RectF();
+    private static Matrix toScreen(View v) {
+        Matrix m = new Matrix();
+        v.transformMatrixToGlobal(m);
+        return m;
+    }
+
+    /** The clock layers in the preview being edited; neighbouring previews sit off to the side. */
+    private List<Layout.Digit> digits() {
+        List<Layout.Digit> out = new ArrayList<>();
         int screen = getResources().getDisplayMetrics().widthPixels;
-        for (Layout.Digit d : digits) {
-            RectF r = new RectF(0, 0, d.view.getWidth(), d.view.getHeight());
-            if (d.view.getAnimationMatrix() != null) d.view.getAnimationMatrix().mapRect(r);
-            Matrix toScreen = new Matrix();
-            d.view.transformMatrixToGlobal(toScreen);
-            toScreen.mapRect(r);
-            // the editor keeps neighbouring previews just off screen
+        for (Layout.Digit d : Layout.find(decor, clockType)) {
             float[] centre = {d.piece.getWidth() / 2f, d.piece.getHeight() / 2f};
-            Matrix pieceToScreen = new Matrix();
-            d.piece.transformMatrixToGlobal(pieceToScreen);
-            pieceToScreen.mapPoints(centre);
-            if (centre[0] > 0 && centre[0] < screen) next.union(r);
+            toScreen(d.piece).mapPoints(centre);
+            if (centre[0] > 0 && centre[0] < screen) out.add(d);
         }
-        if (!next.equals(frame)) {
-            frame.set(next);
+        return out;
+    }
+
+    /** Where the digits would be without our changes, within their clock layer's screen position. */
+    private static RectF untouched(RectF box, View piece) {
+        float[] o = Layout.origin(piece);
+        RectF r = new RectF(box);
+        r.offset(-o[0], -o[1]);
+        toScreen(piece).mapRect(r);
+        return r;
+    }
+
+    private void refresh() {
+        layout.apply(Layout.find(decor, clockType));
+        List<Layout.Digit> digits = digits();
+        RectF box = Layout.union(digits);
+        RectF nextFrame = new RectF(), nextDigits = new RectF();
+        boolean nextStock = false;
+        if (box != null) {
+            View piece = digits.get(0).piece;
+            RectF changed = new RectF(box);
+            Matrix m = new Matrix();
+            m.setScale(layout.sx, layout.sy, box.centerX(), box.top);
+            m.postTranslate(layout.dx * piece.getWidth(), layout.dy * piece.getHeight());
+            m.mapRect(changed);
+            RectF before = untouched(box, piece);
+            nextDigits = untouched(changed, piece);
+
+            List<View> stock = new ArrayList<>();
+            findBoxes(decor, stock);
+            View time = boxAround(stock, before);
+            if (time != null) {
+                RectF was = laidOut(time);
+                nextFrame.set(nextDigits.left - (before.left - was.left), nextDigits.top - (before.top - was.top),
+                        nextDigits.right + (was.right - before.right), nextDigits.bottom + (was.bottom - before.bottom));
+                place(time, nextFrame);
+                nextStock = true;
+            } else {
+                nextFrame.set(nextDigits);
+                nextFrame.inset(-dp(10), -dp(8));
+            }
+            // the date's own box follows the date
+            for (View date : Layout.dates(digits)) {
+                float[] o = Layout.origin(date);
+                RectF dateBefore = untouched(new RectF(o[0], o[1], o[0] + date.getWidth(), o[1] + date.getHeight()), piece);
+                View dateBox = boxAround(stock, dateBefore);
+                if (dateBox == null || dateBox == time) continue;
+                float[] shift = layout.dateShift(date, box, piece);
+                toScreen(piece).mapVectors(shift);
+                RectF to = laidOut(dateBox);
+                to.offset(shift[0], shift[1]);
+                place(dateBox, to);
+            }
+        }
+        if (!nextFrame.equals(frame) || nextStock != stockBox) {
+            frame.set(nextFrame);
+            stockBox = nextStock;
             invalidate();
         }
+        digitsOnScreen.set(nextDigits);
+    }
+
+    private static void findBoxes(View v, List<View> out) {
+        if (v.getVisibility() != VISIBLE) return;
+        if (v.getClass().getName().equals(STOCK_BOX)) {
+            out.add(v);
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) findBoxes(g.getChildAt(i), out);
+        }
+    }
+
+    /** The box the editor drew around this spot: the one covering most of it. */
+    private View boxAround(List<View> stock, RectF spot) {
+        View best = null;
+        float bestArea = spot.width() * spot.height() * 0.3f;
+        for (View v : stock) {
+            RectF r = laidOut(v);
+            if (!r.intersect(spot)) continue;
+            float area = r.width() * r.height();
+            if (area > bestArea) {
+                best = v;
+                bestArea = area;
+            }
+        }
+        return best;
+    }
+
+    /** The bounds the editor gave the box, on screen, ignoring where we moved it since. */
+    private RectF laidOut(View v) {
+        Rect now = new Rect(v.getLeft(), v.getTop(), v.getRight(), v.getBottom());
+        Rect[] state = boxes.get(v);
+        if (state == null || !now.equals(state[1])) {
+            state = new Rect[]{now, now};
+            boxes.put(v, state);
+        }
+        RectF r = new RectF(state[0]);
+        if (v.getParent() instanceof View) toScreen((View) v.getParent()).mapRect(r);
+        return r;
+    }
+
+    /** Changes the box's real bounds, so it can also be tapped where it is now. */
+    private void place(View v, RectF screen) {
+        if (!(v.getParent() instanceof View)) return;
+        Matrix back = new Matrix();
+        if (!toScreen((View) v.getParent()).invert(back)) return;
+        RectF r = new RectF(screen);
+        back.mapRect(r);
+        Rect bounds = new Rect();
+        r.round(bounds);
+        boxes.get(v)[1] = bounds;
+        if (v.getLeft() != bounds.left || v.getTop() != bounds.top || v.getRight() != bounds.right
+                || v.getBottom() != bounds.bottom) {
+            v.setLeftTopRightBottom(bounds.left, bounds.top, bounds.right, bounds.bottom);
+        }
+    }
+
+    private float[] handle() {
+        return new float[]{clamp(frame.right, dp(24), getWidth() - dp(24)),
+                clamp(frame.bottom, dp(24), getHeight() - dp(48))};
     }
 
     /** Sees every touch before the editor does. Returns true to keep it from the editor. */
@@ -117,19 +236,19 @@ final class Editor extends View {
         if (replaying) return false;
         float x = e.getRawX(), y = e.getRawY();
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_DOWN: {
                 mode = NONE;
                 downX = lastX = x;
                 downY = lastY = y;
                 rawDx = layout.dx;
                 rawDy = layout.dy;
                 snapX = snapY = false;
-                if (panel != null && inside(panel, x, y)) return false;
                 if (frame.isEmpty()) return false;
-                if (button.contains(x, y)) mode = BUTTON;
-                else if (Math.hypot(x - frame.right, y - frame.bottom) < dp(28)) mode = RESIZE;
+                float[] h = handle();
+                if (Math.hypot(x - h[0], y - h[1]) < dp(30)) mode = RESIZE;
                 else if (frame.contains(x, y)) mode = PENDING;
-                return mode == BUTTON || mode == RESIZE;
+                return mode == RESIZE;
+            }
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (mode == PENDING) mode = NONE; // two fingers zoom the wallpaper
                 return mode != NONE;
@@ -141,28 +260,23 @@ final class Editor extends View {
                     mode = MOVE;
                 }
                 if (mode == MOVE) move(x - lastX, y - lastY);
-                if (mode == RESIZE && !frame.isEmpty()) {
+                if (mode == RESIZE && !digitsOnScreen.isEmpty()) {
                     // scaling is centred horizontally, so the right edge moves half of the width change
-                    layout.sx = clamp(layout.sx + 2 * (x - lastX) / (frame.width() / layout.sx), 0.3f, 1.6f);
-                    layout.sy = clamp(layout.sy + (y - lastY) / (frame.height() / layout.sy), 0.3f, 1.6f);
+                    layout.sx = clamp(layout.sx + 2 * (x - lastX) / (digitsOnScreen.width() / layout.sx), 0.3f, 2.5f);
+                    layout.sy = clamp(layout.sy + (y - lastY) / (digitsOnScreen.height() / layout.sy), 0.3f, 7f);
                 }
                 lastX = x;
                 lastY = y;
                 if (mode == MOVE || mode == RESIZE) {
                     refresh();
-                    syncPanel();
                     return true;
                 }
-                return mode == BUTTON;
+                return false;
             case MotionEvent.ACTION_UP: {
                 snapX = snapY = false;
                 invalidate();
                 int was = mode;
                 mode = NONE;
-                if (was == BUTTON) {
-                    togglePanel();
-                    return true;
-                }
                 if (was == MOVE || was == RESIZE) {
                     layout.save(activity);
                     return true;
@@ -173,7 +287,7 @@ final class Editor extends View {
             default: {
                 snapX = snapY = false;
                 invalidate();
-                boolean ours = mode == MOVE || mode == RESIZE || mode == BUTTON;
+                boolean ours = mode == MOVE || mode == RESIZE;
                 mode = NONE;
                 return ours;
             }
@@ -181,19 +295,17 @@ final class Editor extends View {
     }
 
     private void move(float x, float y) {
-        List<Layout.Digit> digits = Layout.find(decor, clockType);
-        if (digits.isEmpty()) return;
+        List<Layout.Digit> digits = digits();
+        RectF all = Layout.union(digits);
+        if (all == null) return;
         View piece = digits.get(0).piece;
-        Matrix toScreen = new Matrix(), toPiece = new Matrix();
-        piece.transformMatrixToGlobal(toScreen);
-        if (!toScreen.invert(toPiece)) return;
+        Matrix toPiece = new Matrix();
+        if (!toScreen(piece).invert(toPiece)) return;
         float[] delta = {x, y};
         toPiece.mapVectors(delta); // allows for the preview being scaled down
         rawDx += delta[0] / piece.getWidth();
         rawDy += delta[1] / piece.getHeight();
 
-        RectF all = Layout.union(digits);
-        if (all == null) return;
         float[] o = Layout.origin(piece);
         float centreDx = (o[0] + piece.getWidth() / 2f - all.centerX()) / piece.getWidth();
         float centreDy = (o[1] + piece.getHeight() / 2f - all.top - layout.sy * all.height() / 2) / piece.getHeight();
@@ -209,13 +321,11 @@ final class Editor extends View {
     /** Yellow lines through the middle of the preview while the clock is snapped to them. */
     private void drawGuides(Canvas canvas) {
         if (!snapX && !snapY) return;
-        List<Layout.Digit> digits = Layout.find(decor, clockType);
+        List<Layout.Digit> digits = digits();
         if (digits.isEmpty()) return;
         View piece = digits.get(0).piece;
-        Matrix toScreen = new Matrix();
-        piece.transformMatrixToGlobal(toScreen);
         RectF preview = new RectF(0, 0, piece.getWidth(), piece.getHeight());
-        toScreen.mapRect(preview);
+        toScreen(piece).mapRect(preview);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(dp(1));
         paint.setColor(0xFFFFD60A);
@@ -249,7 +359,11 @@ final class Editor extends View {
 
     private static boolean hasText(View v, String text, float x, float y) {
         if (v.getVisibility() != VISIBLE) return false;
-        if (v instanceof TextView && text.equalsIgnoreCase(((TextView) v).getText().toString())) return inside(v, x, y);
+        if (v instanceof TextView && text.equalsIgnoreCase(((TextView) v).getText().toString())) {
+            int[] at = new int[2];
+            v.getLocationOnScreen(at);
+            return new Rect(at[0], at[1], at[0] + v.getWidth(), at[1] + v.getHeight()).contains((int) x, (int) y);
+        }
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) {
@@ -259,175 +373,30 @@ final class Editor extends View {
         return false;
     }
 
-    private static boolean inside(View v, float x, float y) {
-        int[] at = new int[2];
-        v.getLocationOnScreen(at);
-        Rect r = new Rect(at[0], at[1], at[0] + v.getWidth(), at[1] + v.getHeight());
-        return v.isShown() && r.contains((int) x, (int) y);
+    private static float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (frame.isEmpty()) {
-            button.setEmpty();
-            return;
-        }
+        if (frame.isEmpty()) return;
         int[] at = new int[2];
         getLocationOnScreen(at);
         canvas.translate(-at[0], -at[1]);
         drawGuides(canvas);
 
-        float corner = dp(22);
+        float corner = dp(18);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(dp(1.5f));
-        paint.setColor(0xCCFFFFFF);
-        canvas.drawRoundRect(frame, corner, corner, paint);
-        // thick curved handle on the bottom right corner
+        if (!stockBox) {
+            paint.setStrokeWidth(dp(1.5f));
+            paint.setColor(0xCCFFFFFF);
+            canvas.drawRoundRect(frame, corner, corner, paint);
+        }
+        // thick curved handle on the bottom right corner, kept on screen when the clock is very tall
+        float[] h = handle();
         paint.setStrokeWidth(dp(5));
         paint.setColor(0xFFFFFFFF);
-        canvas.drawArc(frame.right - 2 * corner, frame.bottom - 2 * corner, frame.right, frame.bottom, 10, 70, false, paint);
-
-        float r = dp(14), cx = frame.right, cy = frame.top;
-        button.set(cx - r, cy - r, cx + r, cy + r);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xE6000000);
-        canvas.drawCircle(cx, cy, r, paint);
-        paint.setColor(0xFFFFFFFF);
-        paint.setTextSize(dp(13));
-        paint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText("Aa", cx, cy + dp(4.5f), paint);
-    }
-
-    private void togglePanel() {
-        if (panel != null) {
-            decor.removeView(panel);
-            panel = null;
-            return;
-        }
-        loadFonts();
-        panel = new LinearLayout(activity);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) dp(16);
-        panel.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF21C1C1E);
-        bg.setCornerRadius(dp(24));
-        panel.setBackground(bg);
-        panel.setClickable(true);
-
-        LinearLayout row = new LinearLayout(activity);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(chip("‹", () -> stepFont(-1)));
-        fontName = label("");
-        fontName.setGravity(Gravity.CENTER);
-        row.addView(fontName, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(chip("›", () -> stepFont(1)));
-        panel.addView(row);
-
-        panel.addView(label("Width"));
-        widthBar = slider(130, p -> layout.sx = 0.3f + p / 100f);
-        panel.addView(widthBar);
-        panel.addView(label("Weight (far left keeps the original)"));
-        weightBar = slider(801, p -> layout.weight = p == 0 ? 0 : 99 + p);
-        panel.addView(weightBar);
-
-        LinearLayout buttons = new LinearLayout(activity);
-        buttons.setGravity(Gravity.END);
-        buttons.addView(chip("Reset", () -> {
-            layout.reset();
-            changed();
-        }));
-        buttons.addView(chip("Close", this::togglePanel));
-        panel.addView(buttons);
-
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        lp.setMargins(pad / 2, 0, pad / 2, (int) dp(24));
-        panel.setElevation(dp(30));
-        decor.addView(panel, lp);
-        syncPanel();
-    }
-
-    private void changed() {
-        refresh();
-        syncPanel();
-        layout.save(activity);
-    }
-
-    private void syncPanel() {
-        if (panel == null) return;
-        widthBar.setProgress(Math.round((layout.sx - 0.3f) * 100));
-        weightBar.setProgress(layout.weight == 0 ? 0 : layout.weight - 99);
-        String name = layout.font.isEmpty() ? "Original font"
-                : new File(layout.font).getName().replaceAll("\\.[ot]t[fc]$", "");
-        fontName.setText(name);
-    }
-
-    private void loadFonts() {
-        if (!fontPaths.isEmpty()) return;
-        TreeMap<String, String> byName = new TreeMap<>();
-        for (android.graphics.fonts.Font f : SystemFonts.getAvailableFonts()) {
-            File file = f.getFile();
-            // Noto files are mostly for other scripts and have no clock digits of their own
-            if (file == null || file.getName().startsWith("Noto") || file.getName().contains("Italic")
-                    || file.getName().contains("Emoji")) continue;
-            byName.put(file.getName(), file.getPath());
-        }
-        fontPaths.add("");
-        fontPaths.addAll(byName.values());
-    }
-
-    private void stepFont(int step) {
-        int i = Math.max(0, fontPaths.indexOf(layout.font));
-        layout.font = fontPaths.get((i + step + fontPaths.size()) % fontPaths.size());
-        changed();
-    }
-
-    private TextView label(String text) {
-        TextView v = new TextView(activity);
-        v.setText(text);
-        v.setTextColor(0xFFFFFFFF);
-        v.setTextSize(14);
-        return v;
-    }
-
-    private TextView chip(String text, Runnable action) {
-        TextView v = label(text);
-        v.setTextSize(16);
-        v.setPadding((int) dp(16), (int) dp(8), (int) dp(16), (int) dp(8));
-        v.setOnClickListener(x -> action.run());
-        return v;
-    }
-
-    private interface Progress {
-        void set(int value);
-    }
-
-    private SeekBar slider(int max, Progress onChange) {
-        SeekBar bar = new SeekBar(activity);
-        bar.setMax(max);
-        bar.setPadding((int) dp(8), (int) dp(10), (int) dp(8), (int) dp(14));
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int value, boolean fromUser) {
-                if (!fromUser) return;
-                onChange.set(value);
-                refresh();
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-                layout.save(activity);
-            }
-        });
-        return bar;
-    }
-
-    private static float clamp(float v, float lo, float hi) {
-        return Math.max(lo, Math.min(hi, v));
+        canvas.drawArc(h[0] - 2 * corner, h[1] - 2 * corner, h[0], h[1], 10, 70, false, paint);
     }
 }
