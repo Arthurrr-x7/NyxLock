@@ -47,7 +47,8 @@ final class Editor extends View {
     private TextView fontName;
     private SeekBar widthBar, weightBar;
     private int mode;
-    private float downX, downY, lastX, lastY;
+    private float downX, downY, lastX, lastY, rawDx, rawDy;
+    private boolean snapX, snapY; // the clock is being held on a centre line
     private boolean replaying;
 
     static void attach(Activity activity, Class<?> clockType) {
@@ -120,6 +121,9 @@ final class Editor extends View {
                 mode = NONE;
                 downX = lastX = x;
                 downY = lastY = y;
+                rawDx = layout.dx;
+                rawDy = layout.dy;
+                snapX = snapY = false;
                 if (panel != null && inside(panel, x, y)) return false;
                 if (frame.isEmpty()) return false;
                 if (button.contains(x, y)) mode = BUTTON;
@@ -151,6 +155,8 @@ final class Editor extends View {
                 }
                 return mode == BUTTON;
             case MotionEvent.ACTION_UP: {
+                snapX = snapY = false;
+                invalidate();
                 int was = mode;
                 mode = NONE;
                 if (was == BUTTON) {
@@ -165,6 +171,8 @@ final class Editor extends View {
                 return false;
             }
             default: {
+                snapX = snapY = false;
+                invalidate();
                 boolean ours = mode == MOVE || mode == RESIZE || mode == BUTTON;
                 mode = NONE;
                 return ours;
@@ -181,8 +189,38 @@ final class Editor extends View {
         if (!toScreen.invert(toPiece)) return;
         float[] delta = {x, y};
         toPiece.mapVectors(delta); // allows for the preview being scaled down
-        layout.dx += delta[0] / piece.getWidth();
-        layout.dy += delta[1] / piece.getHeight();
+        rawDx += delta[0] / piece.getWidth();
+        rawDy += delta[1] / piece.getHeight();
+
+        RectF all = Layout.union(digits);
+        if (all == null) return;
+        float[] o = Layout.origin(piece);
+        float centreDx = (o[0] + piece.getWidth() / 2f - all.centerX()) / piece.getWidth();
+        float centreDy = (o[1] + piece.getHeight() / 2f - all.top - layout.sy * all.height() / 2) / piece.getHeight();
+        boolean nowX = Math.abs(rawDx - centreDx) < 0.025f, nowY = Math.abs(rawDy - centreDy) < 0.015f;
+        if (nowX && !snapX || nowY && !snapY) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        snapX = nowX;
+        snapY = nowY;
+        layout.dx = snapX ? centreDx : rawDx;
+        layout.dy = snapY ? centreDy : rawDy;
+        invalidate();
+    }
+
+    /** Yellow lines through the middle of the preview while the clock is snapped to them. */
+    private void drawGuides(Canvas canvas) {
+        if (!snapX && !snapY) return;
+        List<Layout.Digit> digits = Layout.find(decor, clockType);
+        if (digits.isEmpty()) return;
+        View piece = digits.get(0).piece;
+        Matrix toScreen = new Matrix();
+        piece.transformMatrixToGlobal(toScreen);
+        RectF preview = new RectF(0, 0, piece.getWidth(), piece.getHeight());
+        toScreen.mapRect(preview);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1));
+        paint.setColor(0xFFFFD60A);
+        if (snapX) canvas.drawLine(preview.centerX(), preview.top, preview.centerX(), preview.bottom, paint);
+        if (snapY) canvas.drawLine(preview.left, preview.centerY(), preview.right, preview.centerY(), paint);
     }
 
     private void cancelEditorTouch(MotionEvent e) {
@@ -237,6 +275,7 @@ final class Editor extends View {
         int[] at = new int[2];
         getLocationOnScreen(at);
         canvas.translate(-at[0], -at[1]);
+        drawGuides(canvas);
 
         float corner = dp(22);
         paint.setStyle(Paint.Style.STROKE);

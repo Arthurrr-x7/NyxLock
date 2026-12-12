@@ -21,7 +21,7 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     private void systemUi(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 3.0: loaded in System UI");
+        XposedBridge.log("LockClock 3.1: loaded in System UI");
         final LockScreen screen;
         try {
             screen = new LockScreen(clockType(lp));
@@ -44,7 +44,7 @@ public class Hook implements IXposedHookLoadPackage {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
                     Object r = p.getResult();
-                    if (r instanceof Integer) p.setResult(screen.adjustBottom((ViewGroup) p.thisObject, (Integer) r));
+                    if (r instanceof Integer) p.setResult(screen.adjustBottom((Integer) r));
                 }
             });
         } catch (Throwable t) {
@@ -56,33 +56,8 @@ public class Hook implements IXposedHookLoadPackage {
         return XposedHelpers.findClass("com.miui.clock.MiuiClockController$IClockView", lp.classLoader);
     }
 
-    /** Whatever the editor runs when Apply is pressed, save our layout with it. */
-    private void hookApply(LoadPackageParam lp) {
-        String base = "com.miui.keyguard.editor.";
-        String[][] targets = {
-                {base + "data.template.TemplateApiImpl", "writeTemplateInfo"},
-                {base + "homepage.util.TemplateApplyController", "applyTemplate"},
-                {base + "edit.base.TemplateApplier", "applyTemplate"},
-        };
-        for (String[] target : targets) {
-            try {
-                Class<?> c = XposedHelpers.findClass(target[0], lp.classLoader);
-                int n = XposedBridge.hookAllMethods(c, target[1], new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam p) {
-                        EditorOverlay.commit();
-                    }
-                }).size();
-                XposedBridge.log("LockClock: apply hook " + target[1] + " x" + n);
-            } catch (Throwable t) {
-                XposedBridge.log("LockClock: apply hook failed: " + t);
-            }
-        }
-    }
-
     private void editor(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 3.0: loaded in lock screen editor");
-        hookApply(lp);
+        XposedBridge.log("LockClock 3.1: loaded in lock screen editor");
         try {
             final Class<?> clockType = clockType(lp);
             XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
