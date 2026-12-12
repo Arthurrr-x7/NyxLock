@@ -32,7 +32,7 @@ NyxLock adds more freedom to Xiaomi's own lock screen editor. The goal is full c
 | HyperOS 3 (Android 15+) | Targeted |
 | HyperOS 4 | Not supported yet |
 
-HyperOS 4 isn't supported because there's no device or port ROM available to test it on.
+HyperOS 4 isn't supported because there's no device or port ROM available for my device to test it on.
 
 **Test device:** Redmi Note 13 5G, Project Eclipse OS (modded ROM), Android 16, HyperOS 3.0.306.0
 
