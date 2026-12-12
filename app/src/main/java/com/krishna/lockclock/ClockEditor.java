@@ -34,6 +34,9 @@ final class ClockEditor {
     private MotionEvent down;
     private int drag; // 0 none, 1 move, 2 resize
     private float lastX, lastY;
+    private boolean swallow; // eat the rest of a gesture that closed edit mode
+    private View applied;
+    private Matrix appliedMatrix;
 
     private final ViewTreeObserver.OnPreDrawListener preDraw = () -> {
         try {
@@ -102,7 +105,7 @@ final class ClockEditor {
         View clock = clock();
         if (clock == null) return;
         if (!customised()) {
-            clock.setAnimationMatrix(null);
+            setMatrix(clock, null);
             return;
         }
         for (ViewParent p = clock.getParent(); p instanceof ViewGroup; p = p.getParent()) {
@@ -110,7 +113,15 @@ final class ClockEditor {
             if (g.getClipChildren()) g.setClipChildren(false);
             if (g == container) break;
         }
-        clock.setAnimationMatrix(matrix(content(clock)));
+        setMatrix(clock, matrix(content(clock)));
+    }
+
+    /** setAnimationMatrix schedules a redraw, so calling it unchanged every frame would never let the screen idle. */
+    private void setMatrix(View clock, Matrix m) {
+        if (clock == applied && (m == null ? appliedMatrix == null : m.equals(appliedMatrix))) return;
+        clock.setAnimationMatrix(m);
+        applied = clock;
+        appliedMatrix = m;
     }
 
     /** Clock bounds on screen, after our transform. */
@@ -154,10 +165,15 @@ final class ClockEditor {
     boolean onTouch(View root, MotionEvent e) {
         if (replaying) return false;
         window = root;
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) swallow = false;
         if (overlay != null) {
-            edit(e);
-            return true;
+            if (lockScreenIdle()) {
+                edit(e);
+                return true;
+            }
+            stopEditing(); // never block touches once the lock screen is gone
         }
+        if (swallow) return true;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 cancelPending();
@@ -224,6 +240,7 @@ final class ClockEditor {
                 RectF r = screenBounds();
                 drag = 0;
                 if (overlay.done.contains(x, y)) {
+                    swallow = true;
                     stopEditing();
                     return;
                 }
