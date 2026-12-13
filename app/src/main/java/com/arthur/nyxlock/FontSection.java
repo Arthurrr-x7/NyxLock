@@ -64,6 +64,7 @@ final class FontSection {
             @Override
             public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
                 if (!fromUser) return;
+                editor.adopt();
                 editor.layout.sx = (value + 40) / 100f;
                 editor.changed();
             }
@@ -123,6 +124,7 @@ final class FontSection {
             if (font.face != null) chip.setTypeface(font.face);
             chip.setBackground(background(d, font.path.equals(editor.layout.font)));
             chip.setOnClickListener(v -> {
+                editor.adopt();
                 editor.layout.font = font.path;
                 for (View other : chips) other.setBackground(background(d, other == v));
                 editor.changed();

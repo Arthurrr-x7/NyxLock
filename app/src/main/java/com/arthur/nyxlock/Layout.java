@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.WeakHashMap;
+import java.util.regex.Pattern;
 
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
@@ -26,13 +27,23 @@ import de.robv.android.xposed.XposedHelpers;
  * The digits are moved, stretched and restyled. The date moves along with them but keeps its size.
  */
 final class Layout {
-    static final String KEY = "nyxlock_layout2";
+    static final String KEY = "nyxlock_layout3";
     static final String FONTS_KEY = "nyxlock_fonts_enabled";
-    static volatile boolean fontsOn = true; // the switch in the NyxLock app
+    static volatile boolean fontsOn; // the switch in the NyxLock app
     private static final java.util.Set<String> NO_PART = new java.util.HashSet<>();
+    private static final HashMap<Integer, String[]> ID_PARTS = new HashMap<>();
+    private static final Pattern TIME = Pattern.compile("[^\\p{L}/.,\\-]*\\p{Nd}[^\\p{L}/.,\\-]*");
+    private static final Pattern DATE = Pattern.compile("(?si).*\\b((mon|tue|wed|thu|fri|sat|sun)([a-z]*day)?\\b"
+            + "|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.? ?\\d{1,2}\\b).*");
+    private static final Pattern NUMBER = Pattern.compile("\\s*(\\d{1,2}\\s*)?[/.\\-]?\\s*(\\d{1,2})?\\s*");
     float dx, dy, sx = 1, sy = 1; // offsets are fractions of the clock view, so they fit the scaled preview too
     int weight;                   // 0 keeps the font's own weight
     String font = "";             // "" keeps the style's own font, otherwise a font file path
+    /** The kind of clock this was made on. Other kinds keep their stock place, so nothing lands off screen. */
+    String family = "";
+    /** Set by apply: the time's painted area before and after our changes, and how far it was pushed back. */
+    final RectF base = new RectF(), shown = new RectF();
+    final float[] keep = new float[2];
 
     /** A digit view and the whole clock layer it belongs to. */
     static final class Digit {
@@ -57,14 +68,15 @@ final class Layout {
     private final HashMap<String, Typeface> cache = new HashMap<>();
 
     String encode() {
-        return dx + "," + dy + "," + sx + "," + sy + "," + weight + "," + font;
+        return family + ";" + dx + "," + dy + "," + sx + "," + sy + "," + weight + "," + font;
     }
 
     void decode(String s) {
         reset();
-        if (s == null) return;
+        if (s == null || s.indexOf(';') < 0) return;
         try {
-            String[] p = s.split(",", 6);
+            family = s.substring(0, s.indexOf(';'));
+            String[] p = s.substring(s.indexOf(';') + 1).split(",", 6);
             float a = Float.parseFloat(p[0]), b = Float.parseFloat(p[1]);
             float x = Float.parseFloat(p[2]), y = Float.parseFloat(p[3]);
             int w = Integer.parseInt(p[4]);
@@ -80,7 +92,7 @@ final class Layout {
     }
 
     static String read(Context c) {
-        fontsOn = Settings.Secure.getInt(c.getContentResolver(), FONTS_KEY, 1) != 0;
+        fontsOn = Settings.Secure.getInt(c.getContentResolver(), FONTS_KEY, 0) != 0;
         return Settings.Secure.getString(c.getContentResolver(), KEY);
     }
 
@@ -93,7 +105,25 @@ final class Layout {
         }
     }
 
+    static String familyOf(View piece) {
+        String name = piece.getClass().getName();
+        return name.substring(0, Math.max(0, name.lastIndexOf('.')));
+    }
+
+    boolean isFor(View piece) {
+        return familyOf(piece).equals(family);
+    }
+
+    /** Call before changing anything: a new kind of clock starts from its stock look. */
+    void adopt(View piece) {
+        String now = familyOf(piece);
+        if (now.equals(family)) return;
+        reset();
+        family = now;
+    }
+
     void reset() {
+        family = "";
         dx = dy = 0;
         sx = sy = 1;
         weight = 0;
@@ -116,7 +146,7 @@ final class Layout {
     }
 
     private static void collect(View v, Class<?> clockType, View piece, List<Digit> out) {
-        if (v.getVisibility() != View.VISIBLE) return;
+        if (v.getVisibility() != View.VISIBLE || isSheet(v)) return;
         if (piece == null && clockType.isInstance(v)) {
             // the small clocks shown next to notifications keep their stock place
             String name = v.getClass().getSimpleName();
@@ -141,6 +171,19 @@ final class Layout {
             // an unknown clock style: move and resize the whole layer
             if (v == piece && out.size() == found && g.getChildCount() > 0) out.add(new Digit(v, piece, false));
         }
+    }
+
+    /** The contents of the editor's pop-up panel (Clock, Font, colours). */
+    static boolean isSheet(View v) {
+        for (Class<?> c = v.getClass(); c != null && c != View.class && c != ViewGroup.class; c = c.getSuperclass()) {
+            String name = c.getName();
+            if (name.equals("miuix.bottomsheet.BottomSheetDragHandleView")) return true;
+            if (!name.startsWith("com.miui.keyguard.editor.")) continue;
+            if (name.endsWith("FontFilterView") || name.endsWith("EditorDialogTitleView")
+                    || name.endsWith("EditorDialogNoTitleBarView") || name.endsWith("EditorDialogHorizontalRecyclerView")
+                    || name.endsWith("StyleSelectorView")) return true;
+        }
+        return false;
     }
 
     /** The Eastern aesthetics and Magazine styles are whole compositions. */
@@ -170,13 +213,16 @@ final class Layout {
 
     private static boolean idStartsWith(View v, String... words) {
         if (v.getId() == View.NO_ID) return false;
-        try {
-            for (String part : v.getResources().getResourceEntryName(v.getId()).toLowerCase(Locale.ROOT).split("_")) {
-                for (String word : words) if (part.startsWith(word)) return true;
+        String[] parts = ID_PARTS.get(v.getId());
+        if (parts == null) {
+            try {
+                parts = v.getResources().getResourceEntryName(v.getId()).toLowerCase(Locale.ROOT).split("_");
+            } catch (RuntimeException e) {
+                parts = new String[0]; // views made in code have ids without names
             }
-        } catch (RuntimeException ignored) {
-            // views made in code have ids without names
+            ID_PARTS.put(v.getId(), parts);
         }
+        for (String part : parts) for (String word : words) if (part.startsWith(word)) return true;
         return false;
     }
 
@@ -191,7 +237,7 @@ final class Layout {
         CharSequence text = v.getText();
         if (v.getWidth() == 0 || text == null || text.length() == 0) return false;
         // no letters, and none of the marks a date is written with
-        return text.toString().matches("[^\\p{L}/.,\\-]*\\p{Nd}[^\\p{L}/.,\\-]*");
+        return TIME.matcher(text).matches();
     }
 
     static float[] origin(View v) {
@@ -254,9 +300,7 @@ final class Layout {
 
     /** A weekday, a month, "12/13", or a lone small number that was not counted as the time. */
     private static boolean isDateText(String s) {
-        return s.matches("(?si).*\\b(mon|tue|wed|thu|fri|sat|sun)([a-z]*day)?\\b.*")
-                || s.matches("(?si).*\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.? ?\\d{1,2}\\b.*")
-                || s.matches("(?s)\\s*(\\d{1,2}\\s*)?[/.\\-]?\\s*(\\d{1,2})?\\s*") && !s.trim().isEmpty();
+        return DATE.matcher(s).matches() || NUMBER.matcher(s).matches() && !s.trim().isEmpty();
     }
 
     private static boolean holdsDigits(View v, List<Digit> digits) {
@@ -290,14 +334,11 @@ final class Layout {
      * How far the date moves, in layout units. It stays right next to the moved and resized time,
      * on the side it started on, even if the style had left a wide gap between them.
      */
-    float[] dateShift(List<View> dates, RectF time, View layer) {
+    float[] dateShift(List<View> dates, RectF time, RectF now, View layer) {
         RectF date = bounds(dates);
         if (date.isEmpty()) return new float[]{0, 0};
         float layerW = layer.getWidth(), layerH = layer.getHeight(), gapMost = layerH * 0.02f;
-        float w = time.width() * sx, h = time.height() * sy;
-        RectF now = new RectF(time.centerX() - w / 2 + dx * layerW, time.top + dy * layerH, 0, 0);
-        now.right = now.left + w;
-        now.bottom = now.top + h;
+        float grown = time.height() > 0 ? now.height() / time.height() : 1;
 
         float top;
         if (date.bottom <= time.top + time.height() * 0.1f) {
@@ -309,7 +350,7 @@ final class Layout {
             top = now.bottom + gap;
             if (top + date.height() > layerH * 0.95f) top = now.top - gap - date.height();
         } else { // between the hour and the minutes, or beside them
-            top = now.top + (date.centerY() - time.top) * sy - date.height() / 2;
+            top = now.top + (date.centerY() - time.top) * grown - date.height() / 2;
         }
 
         float side = date.centerX() - time.centerX(), left;
@@ -326,44 +367,70 @@ final class Layout {
         return new float[]{left - date.left, top - date.top};
     }
 
-    /** Safe to call every frame: nothing is touched unless it differs from what is wanted. */
-    void apply(List<Digit> digits) {
+    /**
+     * Styles one preview's (or the lock screen's) digits. Safe to call every frame: nothing is touched
+     * unless it differs from what is wanted.
+     */
+    void apply(List<Digit> found) {
+        List<Digit> digits = new ArrayList<>();
+        for (Digit d : found) {
+            if (familyOf(d.piece).equals(family)) digits.add(d);
+            else restoreStock(d);
+        }
+        base.setEmpty();
+        shown.setEmpty();
+        keep[0] = keep[1] = 0;
         RectF all = union(digits);
-        for (Digit d : digits) {
-            if (d.fixed) {
-                // move the whole layer: moving single parts let the boxes inside it cut them off
-                Matrix shift = null;
-                if (moved()) {
-                    shift = new Matrix();
-                    shift.setTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
-                    unclip(d.piece);
-                }
-                if (shift != null || moved.containsKey(d.piece)) transform(d.piece, shift);
-                continue;
-            }
-            boolean text = d.view instanceof TextView;
-            if (text) applyFont((TextView) d.view);
+        if (all == null) {
+            // nothing of ours here, but the editor still needs to know where the time is
+            for (Digit d : found) base.union(area(d, 1));
+            shown.set(base);
+            return;
+        }
+        View layer = digits.get(0).piece;
+        Matrix[] matrices = new Matrix[digits.size()];
+        for (int i = 0; i < matrices.length; i++) {
+            Digit d = digits.get(i);
+            View v = d.view;
+            boolean text = !d.fixed && v instanceof TextView;
+            if (text) applyFont((TextView) v);
             // taller than wide: text keeps its proportions and Stretch lengthens the strokes instead
-            float tall = text && Stretch.supports(d.view) && sy > sx * 1.02f ? sy / sx : 1;
-            Stretch.set(d.view, tall);
-            Matrix m = null;
-            if (moved() && all != null) {
-                float[] o = origin(d.view);
-                m = new Matrix();
+            float tall = text && Stretch.supports(v) && sy > sx * 1.02f ? sy / sx : 1;
+            Stretch.set(v, tall);
+            float[] o = origin(v);
+            Matrix m = new Matrix();
+            if (!d.fixed) {
                 // one shared pivot keeps hour and minute layers together
                 m.setScale(sx, sy / tall, all.centerX() - o[0], all.top - o[1]);
                 // a lower line also has to make room for the lengthened line above it
                 m.postTranslate(0, (o[1] - all.top) * (sy - sy / tall));
-                m.postTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
-                unclip(d.view);
-            } else if (!moved.containsKey(d.view)) {
+            }
+            m.postTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
+            matrices[i] = m;
+            base.union(area(d, 1));
+            RectF to = d.fixed ? new RectF(0, 0, v.getWidth(), v.getHeight()) : Ink.of(v, tall);
+            m.mapRect(to);
+            to.offset(o[0], o[1]);
+            shown.union(to);
+        }
+        if (moved()) keepInside(layer, digits.get(0).fixed);
+        for (int i = 0; i < matrices.length; i++) {
+            Digit d = digits.get(i);
+            // designed styles move as a whole layer: moving single parts let the boxes inside cut them off
+            View target = d.fixed ? d.piece : d.view;
+            Matrix m = null;
+            if (moved()) {
+                m = d.fixed ? new Matrix() : matrices[i];
+                if (d.fixed) m.setTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
+                m.postTranslate(keep[0], keep[1]);
+                unclip(target);
+            } else if (!moved.containsKey(target)) {
                 continue;
             }
-            transform(d.view, m);
+            transform(target, m);
         }
-        if (all == null) return;
         List<View> dates = dates(digits);
-        float[] shift = moved() && !dates.isEmpty() ? dateShift(dates, all, digits.get(0).piece) : null;
+        float[] shift = moved() && !dates.isEmpty() ? dateShift(dates, base, shown, layer) : null;
         for (View date : dates) {
             Matrix m = null;
             if (shift != null) {
@@ -376,6 +443,38 @@ final class Layout {
             Stretch.set(date, 1);
             transform(date, m);
         }
+    }
+
+    private static RectF area(Digit d, float tall) {
+        float[] o = origin(d.view);
+        RectF r = d.fixed ? new RectF(0, 0, d.view.getWidth(), d.view.getHeight()) : Ink.of(d.view, tall);
+        r.offset(o[0], o[1]);
+        return r;
+    }
+
+    /** Never lets the time leave the screen: fills keep with the push needed and moves shown by it. */
+    private void keepInside(View layer, boolean designed) {
+        float[] o = origin(layer);
+        keep[0] = push(shown.left - o[0], shown.right - o[0], layer.getWidth(), designed);
+        keep[1] = push(shown.top - o[1], shown.bottom - o[1], layer.getHeight(), designed);
+        shown.offset(keep[0], keep[1]);
+    }
+
+    private static float push(float from, float to, float room, boolean designed) {
+        // a designed or oversized clock may hang over the edge, but its middle stays on screen
+        if (designed || to - from >= room) {
+            float middle = (from + to) / 2;
+            return Math.max(0, Math.min(room, middle)) - middle;
+        }
+        return from < 0 ? -from : to > room ? room - to : 0;
+    }
+
+    private void restoreStock(Digit d) {
+        Stretch.set(d.view, 1);
+        View target = d.fixed ? d.piece : d.view;
+        if (moved.containsKey(target)) transform(target, null);
+        Font f = fonts.remove(d.view);
+        if (f != null) restore((TextView) d.view, f);
     }
 
     private static void unclip(View v) {

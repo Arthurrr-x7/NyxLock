@@ -1,6 +1,5 @@
 package com.arthur.nyxlock;
 
-import android.graphics.RectF;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
@@ -84,13 +83,12 @@ final class LockScreen {
     /** Pushes notifications down when the clock reaches lower. They never move up, the date stays put. */
     int adjustBottom(int bottom) {
         try {
-            if (!layout.moved() || bottom <= 0 || container == null) return bottom;
-            List<Layout.Digit> digits = digits();
-            RectF all = Layout.union(digits);
-            if (all == null) return bottom;
-            float down = layout.dy * digits.get(0).piece.getHeight();
+            if (!layout.moved() || bottom <= 0 || container == null || layout.shown.isEmpty()
+                    || layout.shown.equals(layout.base)) return bottom;
             // a designed style can fill the screen, so only the distance it was moved down counts
-            float lowest = digits.get(0).fixed ? bottom + Math.max(0, down) : all.top + all.height() * layout.sy + down;
+            float down = Math.max(0, layout.shown.top - layout.base.top);
+            float lowest = layout.shown.height() > container.getRootView().getHeight() / 2f
+                    ? bottom + down : layout.shown.bottom;
             int max = (int) (container.getResources().getDisplayMetrics().heightPixels * 0.65f);
             return Math.max(bottom, (int) Math.min(lowest, max));
         } catch (Throwable t) {

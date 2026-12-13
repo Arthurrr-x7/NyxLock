@@ -26,6 +26,7 @@ final class Stretch {
     private static final WeakHashMap<View, Float> TALL = new WeakHashMap<>();
     private static final HashMap<String, float[]> ROWS = new HashMap<>();
     private static boolean hooked;
+    static boolean plain; // Ink is measuring the digits as they were before stretching
 
     static void hook(ClassLoader loader) {
         try {
@@ -33,7 +34,7 @@ final class Stretch {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     Float tall = TALL.get((View) p.thisObject);
-                    if (tall == null) return;
+                    if (tall == null || plain) return;
                     try {
                         draw((TextView) p.thisObject, (Canvas) p.args[0], tall);
                         p.setResult(null);

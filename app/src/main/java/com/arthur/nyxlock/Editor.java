@@ -45,6 +45,11 @@ final class Editor extends View {
     private float downX, downY, lastX, lastY, rawDx, rawDy;
     private boolean snapX, snapY; // the clock is being held on a centre line
     private boolean replaying;
+    private boolean sheet;         // Xiaomi's pop-up panel is open: we stay out of its way
+    private boolean previewing;    // full screen preview
+    private long nextRefresh;
+    private List<Layout.Digit> last = new ArrayList<>(); // the digits seen by the last refresh
+    private float appliedDx, appliedDy;
 
     static void attach(Activity activity, Class<?> clockType) {
         ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
@@ -77,7 +82,8 @@ final class Editor extends View {
         layout.decode(entry);
         decor.getViewTreeObserver().addOnPreDrawListener(() -> {
             try {
-                refresh();
+                // with the panel open there is nothing to follow closely, and scanning it every frame lags
+                if (!sheet || android.os.SystemClock.uptimeMillis() >= nextRefresh) refresh();
             } catch (Throwable t) {
                 XposedBridge.log(t);
             }
@@ -89,6 +95,14 @@ final class Editor extends View {
     void commit() {
         entry = layout.encode();
         layout.save(activity);
+    }
+
+    /** Call before changing a value, so it belongs to the clock being edited. */
+    void adopt() {
+        List<Layout.Digit> digits = last.isEmpty() ? digits() : last;
+        if (digits.isEmpty() || layout.isFor(digits.get(0).piece)) return;
+        layout.adopt(digits.get(0).piece);
+        rawDx = rawDy = appliedDx = appliedDy = 0;
     }
 
     /** Called by the controls in Xiaomi's sheet. */
@@ -129,68 +143,71 @@ final class Editor extends View {
     }
 
     private void refresh() {
-        layout.apply(Layout.find(decor, clockType));
+        nextRefresh = android.os.SystemClock.uptimeMillis() + 150;
+        sheet = previewing = false;
+        scan(decor);
         List<Layout.Digit> digits = digits();
-        RectF box = Layout.union(digits);
-        fixed = box != null && digits.get(0).fixed;
+        last = digits;
+        layout.apply(digits);
+        appliedDx = layout.dx;
+        appliedDy = layout.dy;
+        // pushed back from an edge while dragging: remember where it really is
+        if ((mode == MOVE || mode == RESIZE) && !digits.isEmpty()) {
+            View piece = digits.get(0).piece;
+            float x = layout.keep[0] / piece.getWidth(), y = layout.keep[1] / piece.getHeight();
+            layout.dx += x;
+            layout.dy += y;
+            appliedDx = layout.dx;
+            appliedDy = layout.dy;
+            rawDx += x;
+            rawDy += y;
+        }
+        fixed = !digits.isEmpty() && digits.get(0).fixed;
         View fonts = decor.findViewWithTag(FontSection.TAG);
         if (fonts != null && (fonts.getVisibility() == GONE) != fixed) fonts.setVisibility(fixed ? GONE : VISIBLE);
         RectF nextFrame = new RectF(), nextDigits = new RectF();
         boolean nextStock = false;
         List<View> stock = new ArrayList<>();
         findBoxes(decor, stock);
-        // the full screen preview has an Exit button and should show nothing of ours
-        boolean preview = hasShownText(decor, "Exit");
-        if (preview || stock.isEmpty()) restoreBoxes();
-        if (box != null && fixed && !preview && !stock.isEmpty()) {
+        if (previewing || stock.isEmpty()) restoreBoxes();
+        if (!digits.isEmpty() && !sheet && !previewing && !stock.isEmpty()) {
             View piece = digits.get(0).piece;
-            RectF content = untouched(box, piece);
-            float[] shift = {layout.dx * piece.getWidth(), layout.dy * piece.getHeight()};
-            toScreen(piece).mapVectors(shift);
-            nextDigits.set(content);
-            nextDigits.offset(shift[0], shift[1]);
-            // every box around a part of the style moves with it
-            for (View v : stock) {
-                RectF to = laidOut(v);
-                if (!RectF.intersects(to, content)) continue;
-                to.offset(shift[0], shift[1]);
-                place(v, to);
-                nextFrame.union(to);
-                nextStock = true;
-            }
-            if (!nextStock) {
-                nextFrame.set(nextDigits);
-                nextFrame.inset(-dp(10), -dp(8));
-            }
-        } else if (box != null && !preview && !stock.isEmpty()) {
-            View piece = digits.get(0).piece;
-            RectF changed = new RectF(box);
-            Matrix m = new Matrix();
-            m.setScale(layout.sx, layout.sy, box.centerX(), box.top);
-            m.postTranslate(layout.dx * piece.getWidth(), layout.dy * piece.getHeight());
-            m.mapRect(changed);
-            RectF before = untouched(box, piece);
-            nextDigits = untouched(changed, piece);
-
-            View time = boxAround(stock, before);
-            if (time != null) {
-                nextFrame.set(nextDigits);
-                nextFrame.inset(-dp(12), -dp(8));
-                place(time, nextFrame);
-                nextStock = true;
+            RectF before = untouched(layout.base, piece);
+            nextDigits = untouched(layout.shown, piece);
+            float moveX = nextDigits.left - before.left, moveY = nextDigits.top - before.top;
+            View time = null;
+            if (fixed) {
+                // every box around a part of the style moves with it
+                for (View v : stock) {
+                    RectF to = laidOut(v);
+                    if (!RectF.intersects(to, before)) continue;
+                    to.offset(moveX, moveY);
+                    place(v, to);
+                    nextFrame.union(to);
+                    nextStock = true;
+                }
             } else {
+                time = boxAround(stock, before);
                 nextFrame.set(nextDigits);
-                nextFrame.inset(-dp(10), -dp(8));
+                nextFrame.inset(-dp(8), -dp(6));
+                if (time != null) {
+                    place(time, nextFrame);
+                    nextStock = true;
+                }
+            }
+            if (nextFrame.isEmpty()) {
+                nextFrame.set(nextDigits);
+                nextFrame.inset(-dp(8), -dp(6));
             }
             // the date's own box follows the date
-            List<View> dates = Layout.dates(digits);
-            float[] dateBy = dates.isEmpty() ? null : layout.dateShift(dates, box, piece);
+            List<View> dates = fixed ? new ArrayList<>() : Layout.dates(digits);
+            float[] dateBy = dates.isEmpty() ? null : layout.dateShift(dates, layout.base, layout.shown, piece);
             for (View date : dates) {
                 float[] o = Layout.origin(date);
                 RectF dateBefore = untouched(new RectF(o[0], o[1], o[0] + date.getWidth(), o[1] + date.getHeight()), piece);
                 View dateBox = boxAround(stock, dateBefore);
                 if (dateBox == null || dateBox == time) continue;
-                float[] shift = layout.moved() ? dateBy.clone() : new float[2];
+                float[] shift = layout.moved() && layout.isFor(piece) ? dateBy.clone() : new float[2];
                 toScreen(piece).mapVectors(shift);
                 RectF to = laidOut(dateBox);
                 to.offset(shift[0], shift[1]);
@@ -205,14 +222,17 @@ final class Editor extends View {
         digitsOnScreen.set(nextDigits);
     }
 
-    private static boolean hasShownText(View v, String text) {
-        if (v.getVisibility() != VISIBLE || v.getAlpha() == 0) return false;
-        if (v instanceof TextView) return text.contentEquals(((TextView) v).getText()) && v.isShown();
-        if (v instanceof ViewGroup) {
+    /** Looks for the pop-up panel and for the full screen preview, which has an Exit button. */
+    private void scan(View v) {
+        if (v.getVisibility() != VISIBLE || v.getAlpha() == 0) return;
+        if (Layout.isSheet(v)) {
+            if (v.getGlobalVisibleRect(new Rect())) sheet = true;
+        } else if (v instanceof TextView) {
+            if ("Exit".contentEquals(((TextView) v).getText())) previewing = true;
+        } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) if (hasShownText(g.getChildAt(i), text)) return true;
+            for (int i = 0; i < g.getChildCount(); i++) scan(g.getChildAt(i));
         }
-        return false;
     }
 
     /** Gives every box back the bounds the editor chose. */
@@ -226,16 +246,13 @@ final class Editor extends View {
 
     /** The editor only opens its sheet for the clock's original spot, so a tap is repeated there. */
     private void tapOriginal(float x, float y) {
-        List<Layout.Digit> digits = digits();
-        RectF box = Layout.union(digits);
-        if (box == null) return;
-        View piece = digits.get(0).piece;
-        RectF spot = untouched(box, piece);
+        if (last.isEmpty()) return;
+        View piece = last.get(0).piece;
+        RectF spot = untouched(layout.base, piece);
         float[] tap = {spot.centerX(), spot.centerY()};
         if (fixed) {
-            float[] shift = {layout.dx * piece.getWidth(), layout.dy * piece.getHeight()};
-            toScreen(piece).mapVectors(shift);
-            tap = new float[]{x - shift[0], y - shift[1]};
+            RectF to = untouched(layout.shown, piece);
+            tap = new float[]{x - (to.left - spot.left), y - (to.top - spot.top)};
         }
         restoreBoxes();
         long now = android.os.SystemClock.uptimeMillis();
@@ -317,6 +334,15 @@ final class Editor extends View {
     /** Sees every touch before the editor does. Returns true to keep it from the editor. */
     boolean onActivityTouch(MotionEvent e) {
         if (replaying) return false;
+        // the panel's own controls must get every touch
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            sheet = previewing = false;
+            scan(decor);
+        }
+        if (sheet) {
+            mode = NONE;
+            return false;
+        }
         float x = e.getRawX(), y = e.getRawY();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
@@ -326,7 +352,7 @@ final class Editor extends View {
                 rawDx = layout.dx;
                 rawDy = layout.dy;
                 snapX = snapY = false;
-                if (frame.isEmpty()) return false;
+                if (frame.isEmpty()) return false; // includes the full screen preview
                 float[] h = handle();
                 if (!fixed && Math.hypot(x - h[0], y - h[1]) < dp(30)) mode = RESIZE;
                 else if (frame.contains(x, y)) mode = PENDING;
@@ -339,11 +365,13 @@ final class Editor extends View {
                 if (mode == PENDING) {
                     if (Math.hypot(x - downX, y - downY) < ViewConfiguration.get(activity).getScaledTouchSlop()) return true;
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    adopt();
                     mode = MOVE;
                 }
                 if (mode == MOVE) move(x - lastX, y - lastY);
                 if (mode == RESIZE && !digitsOnScreen.isEmpty()) {
                     // scaling is centred horizontally, so the right edge moves half of the width change
+                    adopt();
                     float wide = layout.sx, high = layout.sy;
                     layout.sx = clamp(wide + 2 * (x - lastX) / (digitsOnScreen.width() / wide), 0.4f, 2f);
                     // dragging down makes it taller; much flatter than wide would squash the digits
@@ -352,7 +380,7 @@ final class Editor extends View {
                 lastX = x;
                 lastY = y;
                 if (mode == MOVE || mode == RESIZE) {
-                    refresh();
+                    invalidate(); // the refresh before the next frame follows the finger
                     return true;
                 }
                 return false;
@@ -383,9 +411,8 @@ final class Editor extends View {
     }
 
     private void move(float x, float y) {
-        List<Layout.Digit> digits = digits();
-        RectF all = Layout.union(digits);
-        if (all == null) return;
+        List<Layout.Digit> digits = last;
+        if (digits.isEmpty() || layout.shown.isEmpty()) return;
         View piece = digits.get(0).piece;
         Matrix toPiece = new Matrix();
         if (!toScreen(piece).invert(toPiece)) return;
@@ -395,9 +422,8 @@ final class Editor extends View {
         rawDy += delta[1] / piece.getHeight();
 
         float[] o = Layout.origin(piece);
-        float centreDx = (o[0] + piece.getWidth() / 2f - all.centerX()) / piece.getWidth();
-        float high = (fixed ? 1 : layout.sy) * all.height();
-        float centreDy = (o[1] + piece.getHeight() / 2f - all.top - high / 2) / piece.getHeight();
+        float centreDx = appliedDx + (o[0] + piece.getWidth() / 2f - layout.shown.centerX()) / piece.getWidth();
+        float centreDy = appliedDy + (o[1] + piece.getHeight() / 2f - layout.shown.centerY()) / piece.getHeight();
         boolean nowX = Math.abs(rawDx - centreDx) < 0.025f, nowY = Math.abs(rawDy - centreDy) < 0.015f;
         if (nowX && !snapX || nowY && !snapY) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         snapX = nowX;
@@ -410,7 +436,7 @@ final class Editor extends View {
     /** Yellow lines through the middle of the preview while the clock is snapped to them. */
     private void drawGuides(Canvas canvas) {
         if (!snapX && !snapY) return;
-        List<Layout.Digit> digits = digits();
+        List<Layout.Digit> digits = last;
         if (digits.isEmpty()) return;
         View piece = digits.get(0).piece;
         RectF preview = new RectF(0, 0, piece.getWidth(), piece.getHeight());
@@ -456,7 +482,7 @@ final class Editor extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (frame.isEmpty()) return;
+        if (sheet || frame.isEmpty()) return;
         int[] at = new int[2];
         getLocationOnScreen(at);
         canvas.translate(-at[0], -at[1]);
