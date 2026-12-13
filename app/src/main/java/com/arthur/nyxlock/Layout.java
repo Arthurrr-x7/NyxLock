@@ -44,6 +44,12 @@ final class Layout {
     /** Set by apply: the time's painted area before and after our changes, and how far it was pushed back. */
     final RectF base = new RectF(), shown = new RectF();
     final float[] keep = new float[2];
+    /**
+     * How far the editor moved the date, as fractions of the clock view. The lock screen uses the same
+     * numbers instead of measuring again, because it cannot always measure the digits the same way.
+     */
+    private float dateX = Float.NaN, dateY = Float.NaN;
+    boolean editing; // true in the editor, which does the measuring
 
     /** A digit view and the whole clock layer it belongs to. */
     static final class Digit {
@@ -68,13 +74,20 @@ final class Layout {
     private final HashMap<String, Typeface> cache = new HashMap<>();
 
     String encode() {
-        return family + ";" + dx + "," + dy + "," + sx + "," + sy + "," + weight + "," + font;
+        String s = family + ";" + dx + "," + dy + "," + sx + "," + sy + "," + weight + "," + font;
+        return Float.isNaN(dateX) ? s : s + "|" + dateX + "|" + dateY;
     }
 
     void decode(String s) {
         reset();
         if (s == null || s.indexOf(';') < 0) return;
         try {
+            String[] date = s.split("\\|");
+            s = date[0];
+            if (date.length == 3) {
+                dateX = Float.parseFloat(date[1]);
+                dateY = Float.parseFloat(date[2]);
+            }
             family = s.substring(0, s.indexOf(';'));
             String[] p = s.substring(s.indexOf(';') + 1).split(",", 6);
             float a = Float.parseFloat(p[0]), b = Float.parseFloat(p[1]);
@@ -124,6 +137,7 @@ final class Layout {
 
     void reset() {
         family = "";
+        dateX = dateY = Float.NaN;
         dx = dy = 0;
         sx = sy = 1;
         weight = 0;
@@ -406,6 +420,8 @@ final class Layout {
                 m.postTranslate(0, (o[1] - all.top) * (sy - sy / tall));
             }
             m.postTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
+            float fit = Stretch.fit(v, tall);
+            m.preScale(1 / fit, 1 / fit, v.getWidth() / 2f, 0);
             matrices[i] = m;
             base.union(area(d, 1));
             RectF to = d.fixed ? new RectF(0, 0, v.getWidth(), v.getHeight()) : Ink.of(v, tall);
@@ -413,7 +429,7 @@ final class Layout {
             to.offset(o[0], o[1]);
             shown.union(to);
         }
-        if (moved()) keepInside(layer, digits.get(0).fixed);
+        if (editing && moved()) keepInside(layer, digits.get(0).fixed);
         for (int i = 0; i < matrices.length; i++) {
             Digit d = digits.get(i);
             // designed styles move as a whole layer: moving single parts let the boxes inside cut them off
@@ -430,7 +446,7 @@ final class Layout {
             transform(target, m);
         }
         List<View> dates = dates(digits);
-        float[] shift = moved() && !dates.isEmpty() ? dateShift(dates, base, shown, layer) : null;
+        float[] shift = moved() && !dates.isEmpty() ? dateMove(dates, layer) : null;
         for (View date : dates) {
             Matrix m = null;
             if (shift != null) {
@@ -443,6 +459,19 @@ final class Layout {
             Stretch.set(date, 1);
             transform(date, m);
         }
+    }
+
+    /** The editor measures where the date goes; the lock screen repeats what the editor saved. */
+    float[] dateMove(List<View> dates, View layer) {
+        if (!editing && !Float.isNaN(dateX)) {
+            return new float[]{dateX * layer.getWidth(), dateY * layer.getHeight()};
+        }
+        float[] shift = dateShift(dates, base, shown, layer);
+        if (editing) {
+            dateX = shift[0] / layer.getWidth();
+            dateY = shift[1] / layer.getHeight();
+        }
+        return shift;
     }
 
     private static RectF area(Digit d, float tall) {

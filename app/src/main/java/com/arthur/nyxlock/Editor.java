@@ -47,6 +47,7 @@ final class Editor extends View {
     private boolean replaying;
     private boolean sheet;         // Xiaomi's pop-up panel is open: we stay out of its way
     private boolean previewing;    // full screen preview
+    private boolean settling;      // a control changed the clock: keep the push back from the edge
     private long nextRefresh;
     private List<Layout.Digit> last = new ArrayList<>(); // the digits seen by the last refresh
     private float appliedDx, appliedDy;
@@ -80,6 +81,7 @@ final class Editor extends View {
         setTag("nyxlock_editor");
         entry = Layout.read(activity);
         layout.decode(entry);
+        layout.editing = true;
         decor.getViewTreeObserver().addOnPreDrawListener(() -> {
             try {
                 // with the panel open there is nothing to follow closely, and scanning it every frame lags
@@ -107,7 +109,9 @@ final class Editor extends View {
 
     /** Called by the controls in Xiaomi's sheet. */
     void changed() {
+        settling = true;
         refresh();
+        settling = false;
         layout.save(activity);
     }
 
@@ -152,7 +156,7 @@ final class Editor extends View {
         appliedDx = layout.dx;
         appliedDy = layout.dy;
         // pushed back from an edge while dragging: remember where it really is
-        if ((mode == MOVE || mode == RESIZE) && !digits.isEmpty()) {
+        if ((mode == MOVE || mode == RESIZE || settling) && !digits.isEmpty()) {
             View piece = digits.get(0).piece;
             float x = layout.keep[0] / piece.getWidth(), y = layout.keep[1] / piece.getHeight();
             layout.dx += x;
@@ -201,13 +205,14 @@ final class Editor extends View {
             }
             // the date's own box follows the date
             List<View> dates = fixed ? new ArrayList<>() : Layout.dates(digits);
-            float[] dateBy = dates.isEmpty() ? null : layout.dateShift(dates, layout.base, layout.shown, piece);
+            boolean styled = layout.moved() && layout.isFor(piece);
+            float[] dateBy = !styled || dates.isEmpty() ? null : layout.dateMove(dates, piece);
             for (View date : dates) {
                 float[] o = Layout.origin(date);
                 RectF dateBefore = untouched(new RectF(o[0], o[1], o[0] + date.getWidth(), o[1] + date.getHeight()), piece);
                 View dateBox = boxAround(stock, dateBefore);
                 if (dateBox == null || dateBox == time) continue;
-                float[] shift = layout.moved() && layout.isFor(piece) ? dateBy.clone() : new float[2];
+                float[] shift = dateBy != null ? dateBy.clone() : new float[2];
                 toScreen(piece).mapVectors(shift);
                 RectF to = laidOut(dateBox);
                 to.offset(shift[0], shift[1]);
@@ -388,6 +393,8 @@ final class Editor extends View {
                 snapX = snapY = false;
                 invalidate();
                 int was = mode;
+                // measure once more with the final position, so what is saved matches what is shown
+                if (was == MOVE || was == RESIZE) refresh();
                 mode = NONE;
                 if (was == MOVE || was == RESIZE) {
                     layout.save(activity);

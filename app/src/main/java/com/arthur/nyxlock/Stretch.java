@@ -77,6 +77,11 @@ final class Stretch {
         Rect zero = new Rect();
         paint.getTextBounds("0", 0, 1, zero);
         float height = zero.height(), extra = (tall - 1) * height;
+        // anything below the view's own bottom edge gets cut off, so draw small enough to fit;
+        // Layout scales the view back up by the same amount
+        float fit = fit(v, tall);
+        canvas.save();
+        canvas.scale(fit, fit, v.getWidth() / 2f, 0);
         String text = v.getText().toString();
         for (int line = 0; line < layout.getLineCount(); line++) {
             float baseline = v.getTotalPaddingTop() + layout.getLineBaseline(line) + line * extra;
@@ -95,7 +100,22 @@ final class Stretch {
                 }
             }
         }
+        canvas.restore();
         paint.setColor(colour);
+    }
+
+    /** How much the lengthened digits are shrunk so they stay inside the view. 1 when they already fit. */
+    static float fit(View view, float tall) {
+        if (tall == 1 || !(view instanceof TextView)) return 1;
+        TextView v = (TextView) view;
+        Layout layout = v.getLayout();
+        if (layout == null || v.getHeight() == 0) return 1;
+        Rect zero = new Rect();
+        v.getPaint().getTextBounds("0", 0, 1, zero);
+        int lines = layout.getLineCount();
+        float needed = v.getTotalPaddingTop() + layout.getLineBaseline(lines - 1)
+                + lines * (tall - 1) * zero.height() + zero.height() * 0.05f;
+        return Math.min(1, v.getHeight() / needed);
     }
 
     /**
