@@ -25,6 +25,9 @@ final class Stretch {
     private static final String GLASS = "com.miui.clock.MiuiTextGlassView";
     private static final WeakHashMap<View, Float> TALL = new WeakHashMap<>();
     private static final HashMap<String, float[]> ROWS = new HashMap<>();
+    /** Views made taller for their stretched digits: the height the style gave them, then ours. */
+    private static final WeakHashMap<View, int[]> GROWN = new WeakHashMap<>();
+    private static final java.util.Set<Integer> SHAPES = new java.util.HashSet<>();
     private static boolean hooked;
     static boolean plain; // Ink is measuring the digits as they were before stretching
 
@@ -57,7 +60,21 @@ final class Stretch {
         return false;
     }
 
+    /**
+     * Tall clock fonts have a narrow 0. Ordinary and serif fonts (0.7 of the height and up) come apart
+     * when their strokes are lengthened, so they keep their size.
+     */
+    static boolean narrow(TextView v) {
+        Rect zero = new Rect();
+        v.getPaint().getTextBounds("0", 0, 1, zero);
+        if (zero.height() == 0) return false;
+        float shape = zero.width() / (float) zero.height();
+        if (SHAPES.add(Math.round(shape * 100))) XposedBridge.log("NyxLock: digit shape " + shape);
+        return shape < 0.6f;
+    }
+
     static void set(View v, float tall) {
+        room(v, tall);
         Float old = TALL.get(v);
         if (tall == 1) {
             if (old == null) return;
@@ -77,11 +94,6 @@ final class Stretch {
         Rect zero = new Rect();
         paint.getTextBounds("0", 0, 1, zero);
         float height = zero.height(), extra = (tall - 1) * height;
-        // anything below the view's own bottom edge gets cut off, so draw small enough to fit;
-        // Layout scales the view back up by the same amount
-        float fit = fit(v, tall);
-        canvas.save();
-        canvas.scale(fit, fit, v.getWidth() / 2f, 0);
         String text = v.getText().toString();
         for (int line = 0; line < layout.getLineCount(); line++) {
             float baseline = v.getTotalPaddingTop() + layout.getLineBaseline(line) + line * extra;
@@ -100,22 +112,31 @@ final class Stretch {
                 }
             }
         }
-        canvas.restore();
         paint.setColor(colour);
     }
 
-    /** How much the lengthened digits are shrunk so they stay inside the view. 1 when they already fit. */
-    static float fit(View view, float tall) {
-        if (tall == 1 || !(view instanceof TextView)) return 1;
-        TextView v = (TextView) view;
-        Layout layout = v.getLayout();
-        if (layout == null || v.getHeight() == 0) return 1;
-        Rect zero = new Rect();
-        v.getPaint().getTextBounds("0", 0, 1, zero);
-        int lines = layout.getLineCount();
-        float needed = v.getTotalPaddingTop() + layout.getLineBaseline(lines - 1)
-                + lines * (tall - 1) * zero.height() + zero.height() * 0.05f;
-        return Math.min(1, v.getHeight() / needed);
+    /**
+     * Anything below the view's own bottom edge gets cut off, so the view is made tall enough. Its real
+     * bounds grow, so blend styles draw it at full sharpness. The text stays where it was, because a
+     * TextView places it by the height it was measured with.
+     */
+    private static void room(View v, float tall) {
+        int[] grown = GROWN.get(v);
+        if (grown != null && v.getHeight() != grown[1]) grown = null; // a new layout undid it
+        int own = grown != null ? grown[0] : v.getHeight();
+        int want = own;
+        if (tall != 1 && v instanceof TextView && ((TextView) v).getLayout() != null) {
+            TextView text = (TextView) v;
+            Layout layout = text.getLayout();
+            Rect zero = new Rect();
+            text.getPaint().getTextBounds("0", 0, 1, zero);
+            int lines = layout.getLineCount();
+            want = Math.max(own, (int) Math.ceil(text.getTotalPaddingTop() + layout.getLineBaseline(lines - 1)
+                    + lines * (tall - 1) * zero.height() + zero.height() * 0.05f));
+        }
+        if (want != v.getHeight()) v.setBottom(v.getTop() + want);
+        if (want == own) GROWN.remove(v);
+        else GROWN.put(v, new int[]{own, want});
     }
 
     /**

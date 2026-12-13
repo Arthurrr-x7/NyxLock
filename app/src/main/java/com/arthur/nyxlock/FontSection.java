@@ -28,6 +28,7 @@ import de.robv.android.xposed.XposedBridge;
 /** The phone's fonts and a width slider, placed inside Xiaomi's own Font tab. */
 final class FontSection {
     static final String TAG = "nyxlock_fonts";
+    static final String WIDTH_TAG = "nyxlock_width";
 
     static void addTo(ViewGroup fontTab) {
         fontTab.post(() -> {
@@ -56,7 +57,11 @@ final class FontSection {
         section.setPadding((int) (20 * d), (int) (8 * d), (int) (20 * d), (int) (8 * d));
         LinearLayout row = Layout.fontsOn ? fontRow(section, context, editor, d) : null;
 
-        section.addView(label(context, "Width"));
+        LinearLayout wide = new LinearLayout(context);
+        wide.setTag(WIDTH_TAG);
+        wide.setOrientation(LinearLayout.VERTICAL);
+        wide.setVisibility(editor.layout.resizable ? View.VISIBLE : View.GONE);
+        wide.addView(label(context, "Width"));
         SeekBar width = new SeekBar(context);
         width.setMax(160); // 40% to 200%
         width.setProgress(Math.round(editor.layout.sx * 100) - 40);
@@ -78,7 +83,8 @@ final class FontSection {
             }
         });
         style(width, d);
-        section.addView(width, new LinearLayout.LayoutParams(-1, (int) (40 * d)));
+        wide.addView(width, new LinearLayout.LayoutParams(-1, (int) (40 * d)));
+        section.addView(wide);
         column.addView(section, 0, new LinearLayout.LayoutParams(-1, -2));
         if (row != null) fill(row, editor, d);
     }

@@ -5,6 +5,7 @@ import android.graphics.Matrix;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -50,6 +51,8 @@ final class Layout {
      */
     private float dateX = Float.NaN, dateY = Float.NaN;
     boolean editing; // true in the editor, which does the measuring
+    /** Set by apply: only tall clock designs can be resized. The others are just moved around. */
+    boolean resizable;
 
     /** A digit view and the whole clock layer it belongs to. */
     static final class Digit {
@@ -153,9 +156,9 @@ final class Layout {
         collect(root, clockType, null, out);
         // small numbers next to big ones belong to the date, not the time
         int tallest = 0;
-        for (Digit d : out) if (!d.fixed) tallest = Math.max(tallest, d.view.getHeight());
+        for (Digit d : out) if (!d.fixed) tallest = Math.max(tallest, d.view.getMeasuredHeight());
         final int limit = (int) (tallest * 0.35f);
-        out.removeIf(d -> !d.fixed && d.view.getHeight() < limit);
+        out.removeIf(d -> !d.fixed && d.view.getMeasuredHeight() < limit);
         return out;
     }
 
@@ -266,6 +269,23 @@ final class Layout {
         }
     }
 
+    /** The full screen page the clock sits on. A small clock's own layer covers only the top of it. */
+    static View page(View v) {
+        DisplayMetrics screen = v.getResources().getDisplayMetrics();
+        // never past a scaled view: that is the editor's preview, and it is a whole page itself
+        while ((v.getHeight() < screen.heightPixels * 0.9f || v.getWidth() < screen.widthPixels * 0.9f)
+                && v.getScaleX() == 1 && v.getParent() instanceof View) {
+            v = (View) v.getParent();
+        }
+        return v;
+    }
+
+    private static boolean canResize(Digit d) {
+        if (d.fixed) return false;
+        if (familyOf(d.piece).contains(".oversize")) return true; // Xiaomi's own tall style
+        return d.view instanceof TextView && Stretch.supports(d.view) && Stretch.narrow((TextView) d.view);
+    }
+
     /** Untransformed bounds of all digits, in layout coordinates. */
     static RectF union(List<Digit> digits) {
         RectF all = new RectF();
@@ -351,18 +371,21 @@ final class Layout {
     float[] dateShift(List<View> dates, RectF time, RectF now, View layer) {
         RectF date = bounds(dates);
         if (date.isEmpty()) return new float[]{0, 0};
-        float layerW = layer.getWidth(), layerH = layer.getHeight(), gapMost = layerH * 0.02f;
+        View page = page(layer);
+        float[] corner = origin(page);
+        float pageTop = corner[1] + page.getHeight() * 0.05f, pageBottom = corner[1] + page.getHeight() * 0.95f;
+        float gapMost = page.getHeight() * 0.02f;
         float grown = time.height() > 0 ? now.height() / time.height() : 1;
 
         float top;
         if (date.bottom <= time.top + time.height() * 0.1f) {
             float gap = Math.max(0, Math.min(time.top - date.bottom, gapMost));
             top = now.top - gap - date.height();
-            if (top < layerH * 0.05f) top = now.bottom + gap; // no room above the time
+            if (top < pageTop) top = now.bottom + gap; // no room above the time
         } else if (date.top >= time.bottom - time.height() * 0.1f) {
             float gap = Math.max(0, Math.min(date.top - time.bottom, gapMost));
             top = now.bottom + gap;
-            if (top + date.height() > layerH * 0.95f) top = now.top - gap - date.height();
+            if (top + date.height() > pageBottom) top = now.top - gap - date.height();
         } else { // between the hour and the minutes, or beside them
             top = now.top + (date.centerY() - time.top) * grown - date.height() / 2;
         }
@@ -377,7 +400,7 @@ final class Layout {
         } else {
             left = side < 0 ? now.left + (date.left - time.left) : now.right - (time.right - date.right) - date.width();
         }
-        left = Math.max(0, Math.min(left, layerW - date.width()));
+        left = Math.max(corner[0], Math.min(left, corner[0] + page.getWidth() - date.width()));
         return new float[]{left - date.left, top - date.top};
     }
 
@@ -394,6 +417,11 @@ final class Layout {
         base.setEmpty();
         shown.setEmpty();
         keep[0] = keep[1] = 0;
+        for (Digit d : digits) if (!d.fixed && d.view instanceof TextView) applyFont((TextView) d.view);
+        resizable = !found.isEmpty();
+        for (Digit d : digits.isEmpty() ? found : digits) resizable &= canResize(d);
+        // a size saved with a tall font is kept, but not forced onto a font that cannot take it
+        float sx = resizable ? this.sx : 1, sy = resizable ? this.sy : 1;
         RectF all = union(digits);
         if (all == null) {
             // nothing of ours here, but the editor still needs to know where the time is
@@ -407,7 +435,6 @@ final class Layout {
             Digit d = digits.get(i);
             View v = d.view;
             boolean text = !d.fixed && v instanceof TextView;
-            if (text) applyFont((TextView) v);
             // taller than wide: text keeps its proportions and Stretch lengthens the strokes instead
             float tall = text && Stretch.supports(v) && sy > sx * 1.02f ? sy / sx : 1;
             Stretch.set(v, tall);
@@ -420,8 +447,6 @@ final class Layout {
                 m.postTranslate(0, (o[1] - all.top) * (sy - sy / tall));
             }
             m.postTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
-            float fit = Stretch.fit(v, tall);
-            m.preScale(1 / fit, 1 / fit, v.getWidth() / 2f, 0);
             matrices[i] = m;
             base.union(area(d, 1));
             RectF to = d.fixed ? new RectF(0, 0, v.getWidth(), v.getHeight()) : Ink.of(v, tall);
@@ -483,9 +508,10 @@ final class Layout {
 
     /** Never lets the time leave the screen: fills keep with the push needed and moves shown by it. */
     private void keepInside(View layer, boolean designed) {
-        float[] o = origin(layer);
-        keep[0] = push(shown.left - o[0], shown.right - o[0], layer.getWidth(), designed);
-        keep[1] = push(shown.top - o[1], shown.bottom - o[1], layer.getHeight(), designed);
+        View page = page(layer);
+        float[] o = origin(page);
+        keep[0] = push(shown.left - o[0], shown.right - o[0], page.getWidth(), designed);
+        keep[1] = push(shown.top - o[1], shown.bottom - o[1], page.getHeight(), designed);
         shown.offset(keep[0], keep[1]);
     }
 

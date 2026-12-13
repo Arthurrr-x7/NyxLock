@@ -44,7 +44,7 @@ final class Ink {
 
     /** Draws the view small and looks for the pixels it painted. Null if it cannot be drawn this way. */
     private static RectF painted(View v, float tall) {
-        int w = Math.round(v.getWidth() * SCALE), h = Math.round(v.getHeight() * Math.max(1, tall) * SCALE);
+        int w = Math.round(v.getWidth() * SCALE), h = Math.round(v.getHeight() * SCALE);
         if (w < 1 || h < 1 || w * h > 4000000) return null;
         Bitmap picture = null;
         try {

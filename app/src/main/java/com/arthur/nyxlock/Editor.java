@@ -169,6 +169,8 @@ final class Editor extends View {
         fixed = !digits.isEmpty() && digits.get(0).fixed;
         View fonts = decor.findViewWithTag(FontSection.TAG);
         if (fonts != null && (fonts.getVisibility() == GONE) != fixed) fonts.setVisibility(fixed ? GONE : VISIBLE);
+        View width = decor.findViewWithTag(FontSection.WIDTH_TAG);
+        if (width != null) width.setVisibility(layout.resizable ? VISIBLE : GONE);
         RectF nextFrame = new RectF(), nextDigits = new RectF();
         boolean nextStock = false;
         List<View> stock = new ArrayList<>();
@@ -359,7 +361,7 @@ final class Editor extends View {
                 snapX = snapY = false;
                 if (frame.isEmpty()) return false; // includes the full screen preview
                 float[] h = handle();
-                if (!fixed && Math.hypot(x - h[0], y - h[1]) < dp(30)) mode = RESIZE;
+                if (layout.resizable && Math.hypot(x - h[0], y - h[1]) < dp(30)) mode = RESIZE;
                 else if (frame.contains(x, y)) mode = PENDING;
                 return mode != NONE; // a plain tap is repeated on the original spot when the finger lifts
             }
@@ -428,10 +430,12 @@ final class Editor extends View {
         rawDx += delta[0] / piece.getWidth();
         rawDy += delta[1] / piece.getHeight();
 
-        float[] o = Layout.origin(piece);
-        float centreDx = appliedDx + (o[0] + piece.getWidth() / 2f - layout.shown.centerX()) / piece.getWidth();
-        float centreDy = appliedDy + (o[1] + piece.getHeight() / 2f - layout.shown.centerY()) / piece.getHeight();
-        boolean nowX = Math.abs(rawDx - centreDx) < 0.025f, nowY = Math.abs(rawDy - centreDy) < 0.015f;
+        View page = Layout.page(piece);
+        float[] o = Layout.origin(page);
+        float centreDx = appliedDx + (o[0] + page.getWidth() / 2f - layout.shown.centerX()) / piece.getWidth();
+        float centreDy = appliedDy + (o[1] + page.getHeight() / 2f - layout.shown.centerY()) / piece.getHeight();
+        boolean nowX = Math.abs(rawDx - centreDx) * piece.getWidth() < 0.025f * page.getWidth();
+        boolean nowY = Math.abs(rawDy - centreDy) * piece.getHeight() < 0.015f * page.getHeight();
         if (nowX && !snapX || nowY && !snapY) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         snapX = nowX;
         snapY = nowY;
@@ -445,9 +449,9 @@ final class Editor extends View {
         if (!snapX && !snapY) return;
         List<Layout.Digit> digits = last;
         if (digits.isEmpty()) return;
-        View piece = digits.get(0).piece;
-        RectF preview = new RectF(0, 0, piece.getWidth(), piece.getHeight());
-        toScreen(piece).mapRect(preview);
+        View page = Layout.page(digits.get(0).piece);
+        RectF preview = new RectF(0, 0, page.getWidth(), page.getHeight());
+        toScreen(page).mapRect(preview);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(dp(1));
         paint.setColor(0xFFFFD60A);
@@ -503,7 +507,7 @@ final class Editor extends View {
             paint.setColor(0xCCFFFFFF);
             canvas.drawRoundRect(frame, corner, corner, paint);
         }
-        if (fixed) return;
+        if (!layout.resizable) return;
         // thick curved handle on the bottom right corner, kept on screen when the clock is very tall
         float[] h = handle();
         paint.setStrokeWidth(dp(5));
