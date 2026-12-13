@@ -5,6 +5,7 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.widget.TextView;
 
 import java.util.List;
 import java.util.Objects;
@@ -18,6 +19,7 @@ final class LockScreen {
     private ViewGroup container;
     private String saved, lastReport;
     private long nextRead;
+    private boolean dumped;
 
     private final ViewTreeObserver.OnPreDrawListener preDraw = () -> {
         try {
@@ -34,6 +36,11 @@ final class LockScreen {
             }
             List<Layout.Digit> digits = digits();
             layout.apply(digits);
+            if (!dumped && digits.isEmpty() && container.isShown()) {
+                dumped = true; // once per System UI start, so the log stays readable
+                XposedBridge.log("LockClock: no digits found, view tree follows");
+                dump(container.getRootView(), 0, false);
+            }
             String report = digits.size() + " digit views, style " + layout.encode();
             if (!report.equals(lastReport)) {
                 lastReport = report;
@@ -60,6 +67,20 @@ final class LockScreen {
     private List<Layout.Digit> digits() {
         View root = container.getRootView();
         return Layout.find(root, clockType);
+    }
+
+    /** Lists the views inside clock layers, to show how an unsupported style draws its digits. */
+    private void dump(View v, int depth, boolean inClock) {
+        if (v.getVisibility() != View.VISIBLE) return;
+        boolean clock = inClock || clockType.isInstance(v);
+        if (clock) {
+            XposedBridge.log("LockClock: tree " + depth + " " + v.getClass().getName()
+                    + " " + v.getWidth() + "x" + v.getHeight() + (v instanceof TextView ? " text" : ""));
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) dump(g.getChildAt(i), depth + 1, clock);
+        }
     }
 
     /** Pushes notifications down when the clock reaches lower. They never move up, the date stays put. */
