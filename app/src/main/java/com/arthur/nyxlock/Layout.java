@@ -27,6 +27,9 @@ import de.robv.android.xposed.XposedHelpers;
  */
 final class Layout {
     static final String KEY = "nyxlock_layout2";
+    static final String FONTS_KEY = "nyxlock_fonts_enabled";
+    static volatile boolean fontsOn = true; // the switch in the NyxLock app
+    private static final java.util.Set<String> NO_PART = new java.util.HashSet<>();
     float dx, dy, sx = 1, sy = 1; // offsets are fractions of the clock view, so they fit the scaled preview too
     int weight;                   // 0 keeps the font's own weight
     String font = "";             // "" keeps the style's own font, otherwise a font file path
@@ -77,6 +80,7 @@ final class Layout {
     }
 
     static String read(Context c) {
+        fontsOn = Settings.Secure.getInt(c.getContentResolver(), FONTS_KEY, 1) != 0;
         return Settings.Secure.getString(c.getContentResolver(), KEY);
     }
 
@@ -116,7 +120,8 @@ final class Layout {
         if (piece == null && clockType.isInstance(v)) {
             // the small clocks shown next to notifications keep their stock place
             String name = v.getClass().getSimpleName();
-            if (name.contains("Notification") || name.contains("Small")) return;
+            // the signature is a layer of its own without any digits: leave it where it is
+            if (name.contains("Notification") || name.contains("Small") || name.contains("Signature")) return;
             if (isDesigned(v)) {
                 collectParts(v, v, out);
                 return;
@@ -217,6 +222,8 @@ final class Layout {
         for (Digit d : digits) if (!d.fixed && !pieces.contains(d.piece)) pieces.add(d.piece);
         for (View piece : pieces) {
             for (String type : new String[]{"DATE", "FULL_DATE", "FULL_DATE_WEEK", "WEEK", "FULL_WEEK"}) {
+                String part = piece.getClass().getName() + " " + type;
+                if (NO_PART.contains(part)) continue; // failing again on every frame made the editor slow
                 try {
                     ClassLoader loader = piece.getClass().getClassLoader();
                     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -224,7 +231,7 @@ final class Layout {
                     Object v = XposedHelpers.callMethod(piece, "getIClockView", value);
                     if (v instanceof View && v != piece) addDate((View) v, digits, out);
                 } catch (Throwable ignored) {
-                    // not every clock style has every part
+                    NO_PART.add(part); // not every clock style has every part
                 }
             }
             findDates(piece, piece, digits, out);
@@ -323,7 +330,18 @@ final class Layout {
     void apply(List<Digit> digits) {
         RectF all = union(digits);
         for (Digit d : digits) {
-            boolean text = !d.fixed && d.view instanceof TextView;
+            if (d.fixed) {
+                // move the whole layer: moving single parts let the boxes inside it cut them off
+                Matrix shift = null;
+                if (moved()) {
+                    shift = new Matrix();
+                    shift.setTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
+                    unclip(d.piece);
+                }
+                if (shift != null || moved.containsKey(d.piece)) transform(d.piece, shift);
+                continue;
+            }
+            boolean text = d.view instanceof TextView;
             if (text) applyFont((TextView) d.view);
             // taller than wide: text keeps its proportions and Stretch lengthens the strokes instead
             float tall = text && Stretch.supports(d.view) && sy > sx * 1.02f ? sy / sx : 1;
@@ -332,12 +350,10 @@ final class Layout {
             if (moved() && all != null) {
                 float[] o = origin(d.view);
                 m = new Matrix();
-                if (!d.fixed) {
-                    // one shared pivot keeps hour and minute layers together
-                    m.setScale(sx, sy / tall, all.centerX() - o[0], all.top - o[1]);
-                    // a lower line also has to make room for the lengthened line above it
-                    m.postTranslate(0, (o[1] - all.top) * (sy - sy / tall));
-                }
+                // one shared pivot keeps hour and minute layers together
+                m.setScale(sx, sy / tall, all.centerX() - o[0], all.top - o[1]);
+                // a lower line also has to make room for the lengthened line above it
+                m.postTranslate(0, (o[1] - all.top) * (sy - sy / tall));
                 m.postTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
                 unclip(d.view);
             } else if (!moved.containsKey(d.view)) {
@@ -377,14 +393,15 @@ final class Layout {
 
     private void applyFont(TextView v) {
         Font f = fonts.get(v);
-        if (font.isEmpty() && weight == 0) {
+        String use = fontsOn ? font : "";
+        if (use.isEmpty() && weight == 0) {
             if (f != null) {
                 restore(v, f);
                 fonts.remove(v);
             }
             return;
         }
-        String key = font + "|" + weight;
+        String key = use + "|" + weight;
         boolean changedByMiui = f != null && v.getTypeface() != f.set;
         if (f != null && !changedByMiui && key.equals(f.key)) return;
         if (f == null) f = new Font();
@@ -393,7 +410,7 @@ final class Layout {
         f.originalVariation = v.getFontVariationSettings();
         String variation = weight == 0 ? null : "'wght' " + weight;
         try {
-            if (!font.isEmpty()) {
+            if (!use.isEmpty()) {
                 v.setFontVariationSettings(null);
                 v.setTypeface(typeface(variation));
             } else {

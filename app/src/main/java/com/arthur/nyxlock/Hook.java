@@ -22,7 +22,7 @@ public class Hook implements IXposedHookLoadPackage {
 
     private void systemUi(LoadPackageParam lp) {
         Stretch.hook(lp.classLoader);
-        XposedBridge.log("NyxLock 6.0: loaded in System UI");
+        XposedBridge.log("NyxLock 6.1: loaded in System UI");
         final LockScreen screen;
         try {
             screen = new LockScreen(clockType(lp));
@@ -76,7 +76,7 @@ public class Hook implements IXposedHookLoadPackage {
     private void editor(LoadPackageParam lp) {
         Stretch.hook(lp.classLoader);
         hookApply(lp);
-        XposedBridge.log("NyxLock 6.0: loaded in lock screen editor");
+        XposedBridge.log("NyxLock 6.1: loaded in lock screen editor");
         try {
             // Xiaomi's own Font tab: add our fonts and width slider to it
             Class<?> fontTab = XposedHelpers.findClass("com.miui.keyguard.editor.view.FontFilterView", lp.classLoader);

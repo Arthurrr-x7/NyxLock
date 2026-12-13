@@ -4,9 +4,12 @@ import android.content.Context;
 import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.fonts.SystemFonts;
+import android.graphics.text.PositionedGlyphs;
+import android.graphics.text.TextRunShaper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -51,42 +54,7 @@ final class FontSection {
         section.setTag(TAG);
         section.setOrientation(LinearLayout.VERTICAL);
         section.setPadding((int) (20 * d), (int) (8 * d), (int) (20 * d), (int) (8 * d));
-        section.addView(label(context, "More fonts"));
-
-        LinearLayout row = new LinearLayout(context);
-        List<View> chips = new ArrayList<>();
-        List<String> paths = paths();
-        for (String path : paths) {
-            TextView chip = new TextView(context);
-            chip.setText(path.isEmpty() ? "Auto" : "35");
-            chip.setTextSize(path.isEmpty() ? 14 : 22);
-            chip.setTextColor(0xFFFFFFFF);
-            chip.setGravity(Gravity.CENTER);
-            try {
-                if (!path.isEmpty()) chip.setTypeface(new Typeface.Builder(new File(path)).build());
-            } catch (RuntimeException e) {
-                continue; // a broken font file is simply not offered
-            }
-            chip.setBackground(background(d, path.equals(editor.layout.font)));
-            chip.setOnClickListener(v -> {
-                editor.layout.font = path;
-                for (View other : chips) other.setBackground(background(d, other == v));
-                editor.changed();
-            });
-            chips.add(chip);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (56 * d), (int) (56 * d));
-            lp.rightMargin = (int) (8 * d);
-            row.addView(chip, lp);
-        }
-        HorizontalScrollView scroll = new HorizontalScrollView(context);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(row);
-        // keep the sheet from treating a sideways swipe on the fonts as its own drag
-        scroll.setOnTouchListener((v, e) -> {
-            v.getParent().requestDisallowInterceptTouchEvent(true);
-            return false;
-        });
-        section.addView(scroll);
+        LinearLayout row = Layout.fontsOn ? fontRow(section, context, editor, d) : null;
 
         section.addView(label(context, "Width"));
         SeekBar width = new SeekBar(context);
@@ -111,6 +79,59 @@ final class FontSection {
         style(width, d);
         section.addView(width, new LinearLayout.LayoutParams(-1, (int) (40 * d)));
         column.addView(section, 0, new LinearLayout.LayoutParams(-1, -2));
+        if (row != null) fill(row, editor, d);
+    }
+
+    private static LinearLayout fontRow(LinearLayout section, Context context, Editor editor, float d) {
+        section.addView(label(context, "More fonts"));
+        LinearLayout row = new LinearLayout(context);
+        HorizontalScrollView scroll = new HorizontalScrollView(context);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(row);
+        // keep the sheet from treating a sideways swipe on the fonts as its own drag
+        scroll.setOnTouchListener((v, e) -> {
+            v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+        section.addView(scroll);
+        return row;
+    }
+
+    /** Opening font files is slow, so it happens in the background, once. */
+    private static void fill(LinearLayout row, Editor editor, float d) {
+        new Thread(() -> {
+            try {
+                List<Choice> fonts = load();
+                row.post(() -> addChips(row, fonts, editor, d));
+            } catch (Throwable t) {
+                XposedBridge.log("NyxLock: could not load fonts: " + t);
+            }
+        }).start();
+    }
+
+    private static void addChips(LinearLayout row, List<Choice> fonts, Editor editor, float d) {
+        List<View> chips = new ArrayList<>();
+        List<Choice> all = new ArrayList<>();
+        all.add(new Choice("", null));
+        all.addAll(fonts);
+        for (Choice font : all) {
+            TextView chip = new TextView(row.getContext());
+            chip.setText(font.path.isEmpty() ? "Auto" : "35");
+            chip.setTextSize(font.path.isEmpty() ? 14 : 22);
+            chip.setTextColor(0xFFFFFFFF);
+            chip.setGravity(Gravity.CENTER);
+            if (font.face != null) chip.setTypeface(font.face);
+            chip.setBackground(background(d, font.path.equals(editor.layout.font)));
+            chip.setOnClickListener(v -> {
+                editor.layout.font = font.path;
+                for (View other : chips) other.setBackground(background(d, other == v));
+                editor.changed();
+            });
+            chips.add(chip);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (56 * d), (int) (56 * d));
+            lp.rightMargin = (int) (8 * d);
+            row.addView(chip, lp);
+        }
     }
 
     /** A thick rounded bar with a white knob, like the slider already in this sheet. */
@@ -159,19 +180,61 @@ final class FontSection {
         return root.getParent() instanceof LinearLayout ? (LinearLayout) root.getParent() : null;
     }
 
-    private static List<String> paths() {
-        TreeMap<String, String> byName = new TreeMap<>();
+    private static final class Choice {
+        final String path;
+        final Typeface face;
+
+        Choice(String path, Typeface face) {
+            this.path = path;
+            this.face = face;
+        }
+    }
+
+    private static List<Choice> cache;
+
+    /** One font per family, in name order, and only fonts that draw their own digits. */
+    private static synchronized List<Choice> load() {
+        if (cache != null) return cache;
+        TreeMap<String, File> families = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (android.graphics.fonts.Font f : SystemFonts.getAvailableFonts()) {
             File file = f.getFile();
-            // Noto files are mostly for other scripts and have no clock digits of their own
-            if (file == null || file.getName().startsWith("Noto") || file.getName().contains("Italic")
-                    || file.getName().contains("Emoji")) continue;
-            byName.put(file.getName(), file.getPath());
+            if (file == null || file.getName().contains("Italic") || file.getName().contains("Emoji")) continue;
+            String family = file.getName().split("[-_.\\[]")[0];
+            File kept = families.get(family);
+            // the regular cut stands for the family; otherwise the shortest name, to stay the same every time
+            if (kept == null || rank(file).compareTo(rank(kept)) < 0) families.put(family, file);
         }
-        List<String> out = new ArrayList<>();
-        out.add("");
-        out.addAll(byName.values());
-        return out;
+        List<Choice> own = new ArrayList<>(), all = new ArrayList<>();
+        for (File file : families.values()) {
+            try {
+                Typeface face = new Typeface.Builder(file).build();
+                if (face == null) continue;
+                Choice choice = new Choice(file.getPath(), face);
+                all.add(choice);
+                if (drawsDigits(face, file)) own.add(choice);
+            } catch (RuntimeException ignored) {
+                // a broken font file is simply not offered
+            }
+        }
+        cache = own.isEmpty() ? all : own;
+        return cache;
+    }
+
+    private static String rank(File file) {
+        String name = file.getName();
+        return (name.contains("Regular") ? "0" : "1") + String.format(java.util.Locale.ROOT, "%03d", name.length()) + name;
+    }
+
+    /** False for fonts of other scripts, whose digits would come from the system font and look alike. */
+    private static boolean drawsDigits(Typeface face, File file) {
+        Paint paint = new Paint();
+        paint.setTypeface(face);
+        PositionedGlyphs glyphs = TextRunShaper.shapeTextRun("0123456789", 0, 10, 0, 10, 0, 0, false, paint);
+        for (int i = 0; i < glyphs.glyphCount(); i++) {
+            File used = glyphs.getFont(i).getFile();
+            if (used != null && !used.equals(file)) return false;
+        }
+        return true;
     }
 
     private static TextView label(Context context, String text) {
