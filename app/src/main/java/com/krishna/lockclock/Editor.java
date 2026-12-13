@@ -84,6 +84,12 @@ final class Editor extends View {
         });
     }
 
+    /** Called when the editor writes its template, so Apply always stores our style too. */
+    void commit() {
+        entry = layout.encode();
+        layout.save(activity);
+    }
+
     /** Called by the controls in Xiaomi's sheet. */
     void changed() {
         refresh();
@@ -127,7 +133,12 @@ final class Editor extends View {
         RectF box = Layout.union(digits);
         RectF nextFrame = new RectF(), nextDigits = new RectF();
         boolean nextStock = false;
-        if (box != null) {
+        List<View> stock = new ArrayList<>();
+        findBoxes(decor, stock);
+        // the full screen preview has an Exit button and should show nothing of ours
+        boolean preview = hasShownText(decor, "Exit");
+        if (preview || stock.isEmpty()) restoreBoxes();
+        if (box != null && !preview && !stock.isEmpty()) {
             View piece = digits.get(0).piece;
             RectF changed = new RectF(box);
             Matrix m = new Matrix();
@@ -137,13 +148,10 @@ final class Editor extends View {
             RectF before = untouched(box, piece);
             nextDigits = untouched(changed, piece);
 
-            List<View> stock = new ArrayList<>();
-            findBoxes(decor, stock);
             View time = boxAround(stock, before);
             if (time != null) {
-                RectF was = laidOut(time);
-                nextFrame.set(nextDigits.left - (before.left - was.left), nextDigits.top - (before.top - was.top),
-                        nextDigits.right + (was.right - before.right), nextDigits.bottom + (was.bottom - before.bottom));
+                nextFrame.set(nextDigits);
+                nextFrame.inset(-dp(12), -dp(8));
                 place(time, nextFrame);
                 nextStock = true;
             } else {
@@ -171,8 +179,50 @@ final class Editor extends View {
         digitsOnScreen.set(nextDigits);
     }
 
+    private static boolean hasShownText(View v, String text) {
+        if (v.getVisibility() != VISIBLE || v.getAlpha() == 0) return false;
+        if (v instanceof TextView) return text.contentEquals(((TextView) v).getText()) && v.isShown();
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) if (hasShownText(g.getChildAt(i), text)) return true;
+        }
+        return false;
+    }
+
+    /** Gives every box back the bounds the editor chose. */
+    private void restoreBoxes() {
+        for (java.util.Map.Entry<View, Rect[]> e : boxes.entrySet()) {
+            Rect r = e.getValue()[0];
+            e.getKey().setLeftTopRightBottom(r.left, r.top, r.right, r.bottom);
+        }
+        boxes.clear();
+    }
+
+    /** The editor only opens its sheet for the clock's original spot, so a tap is repeated there. */
+    private void tapOriginal() {
+        List<Layout.Digit> digits = digits();
+        RectF box = Layout.union(digits);
+        if (box == null) return;
+        RectF spot = untouched(box, digits.get(0).piece);
+        restoreBoxes();
+        long now = android.os.SystemClock.uptimeMillis();
+        int[] window = new int[2];
+        decor.getLocationOnScreen(window);
+        replaying = true;
+        try {
+            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent e = MotionEvent.obtain(now, now, action,
+                        spot.centerX() - window[0], spot.centerY() - window[1], 0);
+                activity.dispatchTouchEvent(e);
+                e.recycle();
+            }
+        } finally {
+            replaying = false;
+        }
+    }
+
     private static void findBoxes(View v, List<View> out) {
-        if (v.getVisibility() != VISIBLE) return;
+        if (v.getVisibility() != VISIBLE || v.getAlpha() == 0) return;
         if (v.getClass().getName().equals(STOCK_BOX)) {
             out.add(v);
         } else if (v instanceof ViewGroup) {
@@ -247,23 +297,24 @@ final class Editor extends View {
                 float[] h = handle();
                 if (Math.hypot(x - h[0], y - h[1]) < dp(30)) mode = RESIZE;
                 else if (frame.contains(x, y)) mode = PENDING;
-                return mode == RESIZE;
+                return mode != NONE; // a plain tap is repeated on the original spot when the finger lifts
             }
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (mode == PENDING) mode = NONE; // two fingers zoom the wallpaper
                 return mode != NONE;
             case MotionEvent.ACTION_MOVE:
                 if (mode == PENDING) {
-                    if (Math.hypot(x - downX, y - downY) < ViewConfiguration.get(activity).getScaledTouchSlop()) return false;
-                    cancelEditorTouch(e);
+                    if (Math.hypot(x - downX, y - downY) < ViewConfiguration.get(activity).getScaledTouchSlop()) return true;
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                     mode = MOVE;
                 }
                 if (mode == MOVE) move(x - lastX, y - lastY);
                 if (mode == RESIZE && !digitsOnScreen.isEmpty()) {
                     // scaling is centred horizontally, so the right edge moves half of the width change
-                    layout.sx = clamp(layout.sx + 2 * (x - lastX) / (digitsOnScreen.width() / layout.sx), 0.3f, 2.5f);
-                    layout.sy = clamp(layout.sy + (y - lastY) / (digitsOnScreen.height() / layout.sy), 0.3f, 7f);
+                    float wide = layout.sx, high = layout.sy;
+                    layout.sx = clamp(wide + 2 * (x - lastX) / (digitsOnScreen.width() / wide), 0.4f, 2f);
+                    // dragging down makes it taller; much flatter than wide would squash the digits
+                    layout.sy = clamp(high + (y - lastY) / (digitsOnScreen.height() / high), layout.sx * 0.8f, 7f);
                 }
                 lastX = x;
                 lastY = y;
@@ -279,6 +330,10 @@ final class Editor extends View {
                 mode = NONE;
                 if (was == MOVE || was == RESIZE) {
                     layout.save(activity);
+                    return true;
+                }
+                if (was == PENDING) {
+                    tapOriginal();
                     return true;
                 }
                 if (Math.hypot(x - downX, y - downY) < dp(12)) watchEditorButtons(x, y);
@@ -331,18 +386,6 @@ final class Editor extends View {
         paint.setColor(0xFFFFD60A);
         if (snapX) canvas.drawLine(preview.centerX(), preview.top, preview.centerX(), preview.bottom, paint);
         if (snapY) canvas.drawLine(preview.left, preview.centerY(), preview.right, preview.centerY(), paint);
-    }
-
-    private void cancelEditorTouch(MotionEvent e) {
-        MotionEvent cancel = MotionEvent.obtain(e);
-        cancel.setAction(MotionEvent.ACTION_CANCEL);
-        replaying = true;
-        try {
-            activity.dispatchTouchEvent(cancel);
-        } finally {
-            replaying = false;
-            cancel.recycle();
-        }
     }
 
     /** Cancel undoes this visit's changes, Apply makes them the new starting point. */

@@ -32,10 +32,10 @@ final class Layout {
 
     /** A digit view and the whole clock layer it belongs to. */
     static final class Digit {
-        final TextView view;
+        final View view;
         final View piece;
 
-        Digit(TextView view, View piece) {
+        Digit(View view, View piece) {
             this.view = view;
             this.piece = piece;
         }
@@ -111,11 +111,17 @@ final class Layout {
             if (name.contains("Notification") || name.contains("Small")) return;
             piece = v;
         }
-        if (piece != null && v instanceof TextView && isDigits((TextView) v)) {
-            out.add(new Digit((TextView) v, piece));
+        boolean text = v instanceof TextView && isDigits((TextView) v);
+        // some tall styles draw their digits as vector images instead of text
+        boolean drawn = v.getClass().getSimpleName().endsWith("SvgView") && v.getWidth() > 0;
+        if (piece != null && (text || drawn)) {
+            out.add(new Digit(v, piece));
         } else if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
+            int found = out.size();
             for (int i = 0; i < g.getChildCount(); i++) collect(g.getChildAt(i), clockType, piece, out);
+            // an unknown clock style: move and resize the whole layer
+            if (v == piece && out.size() == found && g.getChildCount() > 0) out.add(new Digit(v, piece));
         }
     }
 
@@ -211,13 +217,17 @@ final class Layout {
     void apply(List<Digit> digits) {
         RectF all = union(digits);
         for (Digit d : digits) {
-            applyFont(d.view);
+            boolean text = d.view instanceof TextView;
+            if (text) applyFont((TextView) d.view);
+            // taller than wide: text keeps its proportions and Stretch lengthens the strokes instead
+            float tall = text && Stretch.supports(d.view) && sy > sx * 1.02f ? sy / sx : 1;
+            Stretch.set(d.view, tall);
             Matrix m = null;
             if (moved() && all != null) {
                 float[] o = origin(d.view);
                 m = new Matrix();
                 // one shared pivot keeps hour and minute layers together
-                m.setScale(sx, sy, all.centerX() - o[0], all.top - o[1]);
+                m.setScale(sx, sy / tall, all.centerX() - o[0], all.top - o[1]);
                 m.postTranslate(dx * d.piece.getWidth(), dy * d.piece.getHeight());
                 for (ViewParent p = d.view.getParent(); p instanceof ViewGroup; p = p.getParent()) {
                     if (((ViewGroup) p).getClipChildren()) ((ViewGroup) p).setClipChildren(false);

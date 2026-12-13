@@ -16,6 +16,8 @@ final class LockScreen {
     private final Layout layout = new Layout();
     private final Class<?> clockType;
     private ViewGroup container;
+    private final java.util.Set<View> watched =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private String saved, lastReport;
     private long nextRead;
 
@@ -49,11 +51,28 @@ final class LockScreen {
         this.clockType = clockType;
     }
 
+    /** Every container gets its own listener, so a second one (such as a preview) cannot take over. */
     void attach(ViewGroup c) {
-        container = c;
         nextRead = 0;
-        c.getViewTreeObserver().removeOnPreDrawListener(preDraw);
-        c.getViewTreeObserver().addOnPreDrawListener(preDraw);
+        if (!watched.add(c)) return;
+        c.getViewTreeObserver().addOnPreDrawListener(() -> {
+            if (c.isAttachedToWindow() && c.isShown()) {
+                container = c;
+                preDraw.onPreDraw();
+            }
+            return true;
+        });
+        c.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                watched.remove(c);
+                c.removeOnAttachStateChangeListener(this);
+            }
+        });
     }
 
     /** Searches the whole window, because depth wallpapers put clock layers outside the container. */

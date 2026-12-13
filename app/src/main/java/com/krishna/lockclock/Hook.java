@@ -21,7 +21,8 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     private void systemUi(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 4.0: loaded in System UI");
+        Stretch.hook(lp.classLoader);
+        XposedBridge.log("LockClock 5.0: loaded in System UI");
         final LockScreen screen;
         try {
             screen = new LockScreen(clockType(lp));
@@ -56,8 +57,26 @@ public class Hook implements IXposedHookLoadPackage {
         return XposedHelpers.findClass("com.miui.clock.MiuiClockController$IClockView", lp.classLoader);
     }
 
+    /** Whatever writes the template on Apply, store our style at the same moment. */
+    private static void hookApply(LoadPackageParam lp) {
+        try {
+            Class<?> api = XposedHelpers.findClass("com.miui.keyguard.editor.data.template.TemplateApiImpl", lp.classLoader);
+            XposedBridge.hookAllMethods(api, "writeTemplateInfo", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    Editor editor = Editor.current();
+                    if (editor != null) editor.post(editor::commit);
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log("LockClock: apply hook failed: " + t);
+        }
+    }
+
     private void editor(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 4.0: loaded in lock screen editor");
+        Stretch.hook(lp.classLoader);
+        hookApply(lp);
+        XposedBridge.log("LockClock 5.0: loaded in lock screen editor");
         try {
             // Xiaomi's own Font tab: add our fonts and width slider to it
             Class<?> fontTab = XposedHelpers.findClass("com.miui.keyguard.editor.view.FontFilterView", lp.classLoader);
