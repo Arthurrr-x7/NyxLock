@@ -1,6 +1,9 @@
-package com.krishna.lockclock;
+package com.arthur.nyxlock;
 
 import android.content.Context;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.fonts.SystemFonts;
@@ -21,14 +24,14 @@ import de.robv.android.xposed.XposedBridge;
 
 /** The phone's fonts and a width slider, placed inside Xiaomi's own Font tab. */
 final class FontSection {
-    private static final String TAG = "lockclock_fonts";
+    static final String TAG = "nyxlock_fonts";
 
     static void addTo(ViewGroup fontTab) {
         fontTab.post(() -> {
             try {
                 add(fontTab);
             } catch (Throwable t) {
-                XposedBridge.log("LockClock: could not add fonts to the sheet: " + t);
+                XposedBridge.log("NyxLock: could not add fonts to the sheet: " + t);
             }
         });
     }
@@ -40,7 +43,7 @@ final class FontSection {
         Context context = fontTab.getContext();
         float d = context.getResources().getDisplayMetrics().density;
         if (column == null) {
-            XposedBridge.log("LockClock: no list found in the font tab");
+            XposedBridge.log("NyxLock: no list found in the font tab");
             return;
         }
 
@@ -48,7 +51,7 @@ final class FontSection {
         section.setTag(TAG);
         section.setOrientation(LinearLayout.VERTICAL);
         section.setPadding((int) (20 * d), (int) (8 * d), (int) (20 * d), (int) (8 * d));
-        section.addView(label(context, "Phone fonts"));
+        section.addView(label(context, "More fonts"));
 
         LinearLayout row = new LinearLayout(context);
         List<View> chips = new ArrayList<>();
@@ -87,13 +90,13 @@ final class FontSection {
 
         section.addView(label(context, "Width"));
         SeekBar width = new SeekBar(context);
-        width.setMax(220); // 30% to 250%
-        width.setProgress(Math.round(editor.layout.sx * 100) - 30);
+        width.setMax(160); // 40% to 200%
+        width.setProgress(Math.round(editor.layout.sx * 100) - 40);
         width.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
                 if (!fromUser) return;
-                editor.layout.sx = (value + 30) / 100f;
+                editor.layout.sx = (value + 40) / 100f;
                 editor.changed();
             }
 
@@ -105,8 +108,38 @@ final class FontSection {
             public void onStopTrackingTouch(SeekBar bar) {
             }
         });
-        section.addView(width, new LinearLayout.LayoutParams(-1, -2));
+        style(width, d);
+        section.addView(width, new LinearLayout.LayoutParams(-1, (int) (40 * d)));
         column.addView(section, 0, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /** A thick rounded bar with a white knob, like the slider already in this sheet. */
+    private static void style(SeekBar bar, float d) {
+        int height = (int) (28 * d);
+        GradientDrawable track = pill(0x33FFFFFF, height), fill = pill(0xFF0A84FF, height);
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{track,
+                new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL)});
+        layers.setId(0, android.R.id.background);
+        layers.setId(1, android.R.id.progress);
+        layers.setLayerHeight(0, height);
+        layers.setLayerHeight(1, height);
+        layers.setLayerGravity(0, Gravity.CENTER_VERTICAL);
+        layers.setLayerGravity(1, Gravity.CENTER_VERTICAL);
+        bar.setProgressDrawable(layers);
+        bar.setProgressTintList(null);
+        GradientDrawable knob = pill(0xFFFFFFFF, height);
+        knob.setSize((int) (22 * d), (int) (22 * d));
+        bar.setThumb(knob);
+        bar.setThumbTintList(null);
+        bar.setSplitTrack(false);
+        bar.setPadding((int) (14 * d), 0, (int) (14 * d), 0);
+    }
+
+    private static GradientDrawable pill(int colour, int height) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(colour);
+        g.setCornerRadius(height / 2f);
+        return g;
     }
 
     /** The first vertical list inside the font tab, or the list the tab itself sits in. */

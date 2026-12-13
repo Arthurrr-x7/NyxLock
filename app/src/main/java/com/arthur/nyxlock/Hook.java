@@ -1,4 +1,4 @@
-package com.krishna.lockclock;
+package com.arthur.nyxlock;
 
 import android.app.Activity;
 import android.view.MotionEvent;
@@ -21,12 +21,13 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     private void systemUi(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 4.0: loaded in System UI");
+        Stretch.hook(lp.classLoader);
+        XposedBridge.log("NyxLock 6.0: loaded in System UI");
         final LockScreen screen;
         try {
             screen = new LockScreen(clockType(lp));
         } catch (Throwable t) {
-            XposedBridge.log("LockClock: clock class missing: " + t);
+            XposedBridge.log("NyxLock: clock class missing: " + t);
             return;
         }
         try {
@@ -37,7 +38,7 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable t) {
-            XposedBridge.log("LockClock: clock hook failed: " + t);
+            XposedBridge.log("NyxLock: clock hook failed: " + t);
         }
         try {
             XposedHelpers.findAndHookMethod(CONTAINER, lp.classLoader, "getClockBottom", new XC_MethodHook() {
@@ -48,7 +49,7 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable t) {
-            XposedBridge.log("LockClock: notification hook failed: " + t);
+            XposedBridge.log("NyxLock: notification hook failed: " + t);
         }
     }
 
@@ -56,8 +57,26 @@ public class Hook implements IXposedHookLoadPackage {
         return XposedHelpers.findClass("com.miui.clock.MiuiClockController$IClockView", lp.classLoader);
     }
 
+    /** Whatever writes the template on Apply, store our style at the same moment. */
+    private static void hookApply(LoadPackageParam lp) {
+        try {
+            Class<?> api = XposedHelpers.findClass("com.miui.keyguard.editor.data.template.TemplateApiImpl", lp.classLoader);
+            XposedBridge.hookAllMethods(api, "writeTemplateInfo", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    Editor editor = Editor.current();
+                    if (editor != null) editor.post(editor::commit);
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log("NyxLock: apply hook failed: " + t);
+        }
+    }
+
     private void editor(LoadPackageParam lp) {
-        XposedBridge.log("LockClock 4.0: loaded in lock screen editor");
+        Stretch.hook(lp.classLoader);
+        hookApply(lp);
+        XposedBridge.log("NyxLock 6.0: loaded in lock screen editor");
         try {
             // Xiaomi's own Font tab: add our fonts and width slider to it
             Class<?> fontTab = XposedHelpers.findClass("com.miui.keyguard.editor.view.FontFilterView", lp.classLoader);
@@ -67,9 +86,9 @@ public class Hook implements IXposedHookLoadPackage {
                     FontSection.addTo((ViewGroup) p.thisObject);
                 }
             }).size();
-            XposedBridge.log("LockClock: font tab hook x" + n);
+            XposedBridge.log("NyxLock: font tab hook x" + n);
         } catch (Throwable t) {
-            XposedBridge.log("LockClock: font tab hook failed: " + t);
+            XposedBridge.log("NyxLock: font tab hook failed: " + t);
         }
         try {
             final Class<?> clockType = clockType(lp);
@@ -97,7 +116,7 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             });
         } catch (Throwable t) {
-            XposedBridge.log("LockClock: editor hook failed: " + t);
+            XposedBridge.log("NyxLock: editor hook failed: " + t);
         }
     }
 }
