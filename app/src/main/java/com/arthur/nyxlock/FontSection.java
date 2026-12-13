@@ -1,4 +1,4 @@
-package com.krishna.lockclock;
+package com.arthur.nyxlock;
 
 import android.content.Context;
 import android.graphics.drawable.ClipDrawable;
@@ -24,14 +24,14 @@ import de.robv.android.xposed.XposedBridge;
 
 /** The phone's fonts and a width slider, placed inside Xiaomi's own Font tab. */
 final class FontSection {
-    private static final String TAG = "lockclock_fonts";
+    static final String TAG = "nyxlock_fonts";
 
     static void addTo(ViewGroup fontTab) {
         fontTab.post(() -> {
             try {
                 add(fontTab);
             } catch (Throwable t) {
-                XposedBridge.log("LockClock: could not add fonts to the sheet: " + t);
+                XposedBridge.log("NyxLock: could not add fonts to the sheet: " + t);
             }
         });
     }
@@ -43,7 +43,7 @@ final class FontSection {
         Context context = fontTab.getContext();
         float d = context.getResources().getDisplayMetrics().density;
         if (column == null) {
-            XposedBridge.log("LockClock: no list found in the font tab");
+            XposedBridge.log("NyxLock: no list found in the font tab");
             return;
         }
 

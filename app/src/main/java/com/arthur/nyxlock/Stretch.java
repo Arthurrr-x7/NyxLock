@@ -1,0 +1,166 @@
+package com.arthur.nyxlock;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.text.Layout;
+import android.view.View;
+import android.widget.TextView;
+
+import java.util.HashMap;
+import java.util.WeakHashMap;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
+
+/**
+ * Makes digits taller the way tall phone clocks do: only two narrow bands of each glyph are
+ * lengthened, so curves and stroke thickness keep their shape.
+ */
+final class Stretch {
+    private static final String GLASS = "com.miui.clock.MiuiTextGlassView";
+    private static final WeakHashMap<View, Float> TALL = new WeakHashMap<>();
+    private static final HashMap<String, float[]> ROWS = new HashMap<>();
+    private static boolean hooked;
+
+    static void hook(ClassLoader loader) {
+        try {
+            XposedHelpers.findAndHookMethod(GLASS, loader, "onDraw", Canvas.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    Float tall = TALL.get((View) p.thisObject);
+                    if (tall == null) return;
+                    try {
+                        draw((TextView) p.thisObject, (Canvas) p.args[0], tall);
+                        p.setResult(null);
+                    } catch (Throwable t) {
+                        XposedBridge.log(t); // MIUI's own drawing runs instead
+                    }
+                }
+            });
+            hooked = true;
+        } catch (Throwable t) {
+            XposedBridge.log("NyxLock: tall digits unavailable: " + t);
+        }
+    }
+
+    static boolean supports(View v) {
+        if (!hooked) return false;
+        for (Class<?> c = v.getClass(); c != null; c = c.getSuperclass()) {
+            if (c.getName().equals(GLASS)) return true;
+        }
+        return false;
+    }
+
+    static void set(View v, float tall) {
+        Float old = TALL.get(v);
+        if (tall == 1) {
+            if (old == null) return;
+            TALL.remove(v);
+        } else {
+            if (old != null && Math.abs(old - tall) < 0.005f) return;
+            TALL.put(v, tall);
+        }
+        v.invalidate();
+    }
+
+    private static void draw(TextView v, Canvas canvas, float tall) {
+        Layout layout = v.getLayout();
+        Paint paint = v.getPaint();
+        int colour = paint.getColor();
+        paint.setColor(v.getCurrentTextColor());
+        Rect zero = new Rect();
+        paint.getTextBounds("0", 0, 1, zero);
+        float height = zero.height(), extra = (tall - 1) * height;
+        String text = v.getText().toString();
+        for (int line = 0; line < layout.getLineCount(); line++) {
+            float baseline = v.getTotalPaddingTop() + layout.getLineBaseline(line) + line * extra;
+            for (int i = layout.getLineStart(line); i < layout.getLineEnd(line); i++) {
+                char c = text.charAt(i);
+                if (Character.isWhitespace(c)) continue;
+                float x = v.getTotalPaddingLeft() + layout.getPrimaryHorizontal(i);
+                Path glyph = new Path();
+                paint.getTextPath(text, i, i + 1, x, baseline, glyph);
+                if (Character.isDigit(c)) {
+                    float[] at = rows(paint, c, glyph, baseline + zero.top, height);
+                    lengthen(canvas, paint, glyph, x, baseline + zero.top, height, extra, at);
+                } else {
+                    glyph.offset(0, extra / 2); // the colon moves to the middle and keeps round dots
+                    canvas.drawPath(glyph, paint);
+                }
+            }
+        }
+        paint.setColor(colour);
+    }
+
+    /**
+     * Draws the glyph in five horizontal slices. Two very thin ones are pulled long and the other
+     * three are only shifted down, so the glyph stays whole and its curves keep their shape.
+     */
+    private static void lengthen(Canvas canvas, Paint paint, Path glyph, float x, float top, float height,
+                                 float extra, float[] at) {
+        float thin = Math.max(1, height * 0.01f);
+        float a = top + at[0] * height, b = top + at[1] * height;
+        float left = x - height * 2, right = x + height * 3;
+        slice(canvas, paint, glyph, left, right, top - height, a, top - height, a);
+        slice(canvas, paint, glyph, left, right, a, a + thin, a, a + thin + extra / 2);
+        slice(canvas, paint, glyph, left, right, a + thin, b, a + thin + extra / 2, b + extra / 2);
+        slice(canvas, paint, glyph, left, right, b, b + thin, b + extra / 2, b + thin + extra);
+        slice(canvas, paint, glyph, left, right, b + thin, top + height * 2, b + thin + extra, top + height * 2 + extra);
+    }
+
+    /** Draws the part of the glyph between two heights so that it fills the two new heights. */
+    private static void slice(Canvas canvas, Paint paint, Path glyph, float left, float right,
+                              float from, float to, float newFrom, float newTo) {
+        canvas.save();
+        canvas.translate(0, newFrom);
+        canvas.scale(1, (newTo - newFrom) / (to - from));
+        canvas.translate(0, -from);
+        canvas.clipRect(left, from, right, to);
+        canvas.drawPath(glyph, paint);
+        canvas.restore();
+    }
+
+    /** Where to pull each digit: rows with little ink that look like the rows around them. */
+    private static float[] rows(Paint paint, char c, Path glyph, float top, float height) {
+        String key = c + "|" + paint.getTextSize() + "|" + System.identityHashCode(paint.getTypeface());
+        float[] found = ROWS.get(key);
+        if (found != null) return found;
+        RectF bounds = new RectF();
+        glyph.computeBounds(bounds, true);
+        int w = 64, h = 100;
+        Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8);
+        Canvas canvas = new Canvas(picture);
+        canvas.scale(w / Math.max(1, bounds.width()), h / height);
+        canvas.translate(-bounds.left, -top);
+        canvas.drawPath(glyph, new Paint(Paint.ANTI_ALIAS_FLAG));
+        int[][] ink = new int[h][w];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) ink[y][x] = picture.getPixel(x, y) >>> 24;
+        }
+        picture.recycle();
+        found = new float[]{best(ink, 18, 44), best(ink, 56, 82)};
+        ROWS.put(key, found);
+        return found;
+    }
+
+    private static float best(int[][] ink, int from, int to) {
+        int row = from;
+        long lowest = Long.MAX_VALUE;
+        for (int y = from; y <= to; y++) {
+            long score = 0;
+            for (int x = 0; x < ink[y].length; x++) {
+                score += ink[y][x] + 4 * (Math.abs(ink[y][x] - ink[y - 1][x]) + Math.abs(ink[y][x] - ink[y + 1][x]));
+            }
+            if (score < lowest) {
+                lowest = score;
+                row = y;
+            }
+        }
+        return row / 100f;
+    }
+}

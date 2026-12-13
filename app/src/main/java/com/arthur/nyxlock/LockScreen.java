@@ -1,4 +1,4 @@
-package com.krishna.lockclock;
+package com.arthur.nyxlock;
 
 import android.graphics.RectF;
 import android.os.SystemClock;
@@ -31,7 +31,7 @@ final class LockScreen {
                 if (!Objects.equals(s, saved)) {
                     saved = s;
                     layout.decode(s);
-                    XposedBridge.log("LockClock: lock screen received " + s);
+                    XposedBridge.log("NyxLock: lock screen received " + s);
                 }
             }
             List<Layout.Digit> digits = digits();
@@ -39,7 +39,7 @@ final class LockScreen {
             String report = digits.size() + " digit views, style " + layout.encode();
             if (!report.equals(lastReport)) {
                 lastReport = report;
-                XposedBridge.log("LockClock: lock screen has " + report);
+                XposedBridge.log("NyxLock: lock screen has " + report);
             }
         } catch (Throwable t) {
             XposedBridge.log(t);
@@ -88,7 +88,9 @@ final class LockScreen {
             List<Layout.Digit> digits = digits();
             RectF all = Layout.union(digits);
             if (all == null) return bottom;
-            float lowest = all.top + all.height() * layout.sy + layout.dy * digits.get(0).piece.getHeight();
+            float down = layout.dy * digits.get(0).piece.getHeight();
+            // a designed style can fill the screen, so only the distance it was moved down counts
+            float lowest = digits.get(0).fixed ? bottom + Math.max(0, down) : all.top + all.height() * layout.sy + down;
             int max = (int) (container.getResources().getDisplayMetrics().heightPixels * 0.65f);
             return Math.max(bottom, (int) Math.min(lowest, max));
         } catch (Throwable t) {

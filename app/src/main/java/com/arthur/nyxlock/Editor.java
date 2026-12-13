@@ -1,4 +1,4 @@
-package com.krishna.lockclock;
+package com.arthur.nyxlock;
 
 import android.app.Activity;
 import android.graphics.Canvas;
@@ -37,6 +37,7 @@ final class Editor extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF frame = new RectF(), digitsOnScreen = new RectF(); // screen coordinates
     private boolean stockBox; // the frame is Xiaomi's own box, so we only draw the handle
+    private boolean fixed;    // a designed style: it can only be moved
     /** Per box: the bounds the editor laid out, then the bounds we last gave it. */
     private final WeakHashMap<View, Rect[]> boxes = new WeakHashMap<>();
     private String entry; // the style to go back to if Cancel is tapped
@@ -52,7 +53,7 @@ final class Editor extends View {
             editor = new Editor(activity, decor, clockType);
             editor.setElevation(editor.dp(20));
             decor.addView(editor, new FrameLayout.LayoutParams(-1, -1));
-            XposedBridge.log("LockClock: editor attached to " + activity.getClass().getSimpleName());
+            XposedBridge.log("NyxLock: editor attached to " + activity.getClass().getSimpleName());
         }
         current = new WeakReference<>(editor);
     }
@@ -62,7 +63,7 @@ final class Editor extends View {
     }
 
     static Editor of(Activity activity) {
-        View v = activity.getWindow().getDecorView().findViewWithTag("lockclock_editor");
+        View v = activity.getWindow().getDecorView().findViewWithTag("nyxlock_editor");
         return v instanceof Editor ? (Editor) v : null;
     }
 
@@ -71,7 +72,7 @@ final class Editor extends View {
         this.activity = activity;
         this.decor = decor;
         this.clockType = clockType;
-        setTag("lockclock_editor");
+        setTag("nyxlock_editor");
         entry = Layout.read(activity);
         layout.decode(entry);
         decor.getViewTreeObserver().addOnPreDrawListener(() -> {
@@ -131,6 +132,9 @@ final class Editor extends View {
         layout.apply(Layout.find(decor, clockType));
         List<Layout.Digit> digits = digits();
         RectF box = Layout.union(digits);
+        fixed = box != null && digits.get(0).fixed;
+        View fonts = decor.findViewWithTag(FontSection.TAG);
+        if (fonts != null && (fonts.getVisibility() == GONE) != fixed) fonts.setVisibility(fixed ? GONE : VISIBLE);
         RectF nextFrame = new RectF(), nextDigits = new RectF();
         boolean nextStock = false;
         List<View> stock = new ArrayList<>();
@@ -138,7 +142,27 @@ final class Editor extends View {
         // the full screen preview has an Exit button and should show nothing of ours
         boolean preview = hasShownText(decor, "Exit");
         if (preview || stock.isEmpty()) restoreBoxes();
-        if (box != null && !preview && !stock.isEmpty()) {
+        if (box != null && fixed && !preview && !stock.isEmpty()) {
+            View piece = digits.get(0).piece;
+            RectF content = untouched(box, piece);
+            float[] shift = {layout.dx * piece.getWidth(), layout.dy * piece.getHeight()};
+            toScreen(piece).mapVectors(shift);
+            nextDigits.set(content);
+            nextDigits.offset(shift[0], shift[1]);
+            // every box around a part of the style moves with it
+            for (View v : stock) {
+                RectF to = laidOut(v);
+                if (!RectF.intersects(to, content)) continue;
+                to.offset(shift[0], shift[1]);
+                place(v, to);
+                nextFrame.union(to);
+                nextStock = true;
+            }
+            if (!nextStock) {
+                nextFrame.set(nextDigits);
+                nextFrame.inset(-dp(10), -dp(8));
+            }
+        } else if (box != null && !preview && !stock.isEmpty()) {
             View piece = digits.get(0).piece;
             RectF changed = new RectF(box);
             Matrix m = new Matrix();
@@ -159,12 +183,14 @@ final class Editor extends View {
                 nextFrame.inset(-dp(10), -dp(8));
             }
             // the date's own box follows the date
-            for (View date : Layout.dates(digits)) {
+            List<View> dates = Layout.dates(digits);
+            float[] dateBy = dates.isEmpty() ? null : layout.dateShift(dates, box, piece);
+            for (View date : dates) {
                 float[] o = Layout.origin(date);
                 RectF dateBefore = untouched(new RectF(o[0], o[1], o[0] + date.getWidth(), o[1] + date.getHeight()), piece);
                 View dateBox = boxAround(stock, dateBefore);
                 if (dateBox == null || dateBox == time) continue;
-                float[] shift = layout.dateShift(date, box, piece);
+                float[] shift = layout.moved() ? dateBy.clone() : new float[2];
                 toScreen(piece).mapVectors(shift);
                 RectF to = laidOut(dateBox);
                 to.offset(shift[0], shift[1]);
@@ -199,11 +225,18 @@ final class Editor extends View {
     }
 
     /** The editor only opens its sheet for the clock's original spot, so a tap is repeated there. */
-    private void tapOriginal() {
+    private void tapOriginal(float x, float y) {
         List<Layout.Digit> digits = digits();
         RectF box = Layout.union(digits);
         if (box == null) return;
-        RectF spot = untouched(box, digits.get(0).piece);
+        View piece = digits.get(0).piece;
+        RectF spot = untouched(box, piece);
+        float[] tap = {spot.centerX(), spot.centerY()};
+        if (fixed) {
+            float[] shift = {layout.dx * piece.getWidth(), layout.dy * piece.getHeight()};
+            toScreen(piece).mapVectors(shift);
+            tap = new float[]{x - shift[0], y - shift[1]};
+        }
         restoreBoxes();
         long now = android.os.SystemClock.uptimeMillis();
         int[] window = new int[2];
@@ -212,7 +245,7 @@ final class Editor extends View {
         try {
             for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
                 MotionEvent e = MotionEvent.obtain(now, now, action,
-                        spot.centerX() - window[0], spot.centerY() - window[1], 0);
+                        tap[0] - window[0], tap[1] - window[1], 0);
                 activity.dispatchTouchEvent(e);
                 e.recycle();
             }
@@ -295,7 +328,7 @@ final class Editor extends View {
                 snapX = snapY = false;
                 if (frame.isEmpty()) return false;
                 float[] h = handle();
-                if (Math.hypot(x - h[0], y - h[1]) < dp(30)) mode = RESIZE;
+                if (!fixed && Math.hypot(x - h[0], y - h[1]) < dp(30)) mode = RESIZE;
                 else if (frame.contains(x, y)) mode = PENDING;
                 return mode != NONE; // a plain tap is repeated on the original spot when the finger lifts
             }
@@ -333,7 +366,7 @@ final class Editor extends View {
                     return true;
                 }
                 if (was == PENDING) {
-                    tapOriginal();
+                    tapOriginal(x, y);
                     return true;
                 }
                 if (Math.hypot(x - downX, y - downY) < dp(12)) watchEditorButtons(x, y);
@@ -363,7 +396,8 @@ final class Editor extends View {
 
         float[] o = Layout.origin(piece);
         float centreDx = (o[0] + piece.getWidth() / 2f - all.centerX()) / piece.getWidth();
-        float centreDy = (o[1] + piece.getHeight() / 2f - all.top - layout.sy * all.height() / 2) / piece.getHeight();
+        float high = (fixed ? 1 : layout.sy) * all.height();
+        float centreDy = (o[1] + piece.getHeight() / 2f - all.top - high / 2) / piece.getHeight();
         boolean nowX = Math.abs(rawDx - centreDx) < 0.025f, nowY = Math.abs(rawDy - centreDy) < 0.015f;
         if (nowX && !snapX || nowY && !snapY) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         snapX = nowX;
@@ -436,6 +470,7 @@ final class Editor extends View {
             paint.setColor(0xCCFFFFFF);
             canvas.drawRoundRect(frame, corner, corner, paint);
         }
+        if (fixed) return;
         // thick curved handle on the bottom right corner, kept on screen when the clock is very tall
         float[] h = handle();
         paint.setStrokeWidth(dp(5));
