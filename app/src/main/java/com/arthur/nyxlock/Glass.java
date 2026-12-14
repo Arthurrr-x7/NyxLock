@@ -49,13 +49,12 @@ final class Glass {
      * back is the wallpaper, or null if it cannot be read; pixel (x, y) of the shape lies over back at
      * (ox + x * step, oy + y * step). Returns ordinary (not premultiplied) ARGB.
      */
-    static int[] paint(Shape s, int tint, int[] back, int bw, int bh, float ox, float oy, float step) {
+    static int[] paint(Shape s, int tint, int[] back, int bw, int bh, float ox, float oy, float step,
+                       float refraction, float clear, float tinted) {
         int w = s.w, h = s.h;
         int[] out = new int[w * h];
         int tr = (tint >> 16) & 255, tg = (tint >> 8) & 255, tb = tint & 255;
-        // white leaves the glass clear; a chosen colour stains it
-        float stain = (Math.max(tr, Math.max(tg, tb)) - Math.min(tr, Math.min(tg, tb))) / 255f;
-        float strength = 0.04f + 0.35f * stain;
+        float milk = (1 - clear) * 0.75f;
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int i = y * w + x;
@@ -74,7 +73,7 @@ final class Glass {
                 float r, g, b, alpha;
                 if (back != null) {
                     // the curved edge pulls in what lies beyond it, red a little less far than blue
-                    float bend = curve * s.bevel * 2.1f;
+                    float bend = curve * s.bevel * 2.1f * refraction;
                     float px = x * step + ox, py = y * step + oy, qx = nx * bend * step, qy = ny * bend * step;
                     r = (sample(back, bw, bh, px + qx * 0.97f, py + qy * 0.97f) >> 16) & 255;
                     g = (sample(back, bw, bh, px + qx, py + qy) >> 8) & 255;
@@ -83,15 +82,15 @@ final class Glass {
                     r = limit(grey + (r - grey) * 1.18f + 10); // a touch richer and brighter than behind
                     g = limit(grey + (g - grey) * 1.18f + 10);
                     b = limit(grey + (b - grey) * 1.18f + 10);
-                    r = mix(r, tr, strength) * (1 - shade);
-                    g = mix(g, tg, strength) * (1 - shade);
-                    b = mix(b, tb, strength) * (1 - shade);
+                    r = mix(mix(r, 255, milk), tr, tinted * 0.85f) * (1 - shade);
+                    g = mix(mix(g, 255, milk), tg, tinted * 0.85f) * (1 - shade);
+                    b = mix(mix(b, 255, milk), tb, tinted * 0.85f) * (1 - shade);
                     alpha = 1;
                 } else {
                     r = tr;
                     g = tg;
                     b = tb;
-                    alpha = clamp(0.14f + 0.25f * curve + rim);
+                    alpha = clamp(0.08f + 0.6f * milk + 0.5f * tinted + 0.25f * curve + rim);
                 }
                 r = mix(r, 255, rim);
                 g = mix(g, 255, rim);

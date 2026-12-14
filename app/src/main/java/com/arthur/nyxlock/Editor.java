@@ -29,6 +29,7 @@ final class Editor extends View {
     private static final int NONE = 0, PENDING = 1, MOVE = 2, RESIZE = 3;
     private static final String STOCK_BOX = "com.miui.keyguard.editor.view.KgFrame";
     private static WeakReference<Editor> current = new WeakReference<>(null);
+    static java.util.function.BiConsumer<Float, Float> onEffectTap;
 
     private final Activity activity;
     private final ViewGroup decor;
@@ -40,7 +41,7 @@ final class Editor extends View {
     private boolean fixed;    // a designed style: it can only be moved
     /** Per box: the bounds the editor laid out, then the bounds we last gave it. */
     private final WeakHashMap<View, Rect[]> boxes = new WeakHashMap<>();
-    private String entry; // the style to go back to if Cancel is tapped
+    private String entry, entryLook; // the style to go back to if Cancel is tapped
     private int mode;
     private float downX, downY, lastX, lastY, rawDx, rawDy;
     private boolean snapX, snapY; // the clock is being held on a centre line
@@ -80,6 +81,7 @@ final class Editor extends View {
         this.clockType = clockType;
         setTag("nyxlock_editor");
         entry = Layout.read(activity);
+        entryLook = Look.encode();
         layout.decode(entry);
         layout.editing = true;
         decor.getViewTreeObserver().addOnPreDrawListener(() -> {
@@ -96,7 +98,9 @@ final class Editor extends View {
     /** Called when the editor writes its template, so Apply always stores our style too. */
     void commit() {
         entry = layout.encode();
+        entryLook = Look.encode();
         layout.save(activity);
+        Look.save(activity);
     }
 
     /** Call before changing a value, so it belongs to the clock being edited. */
@@ -153,7 +157,7 @@ final class Editor extends View {
         List<Layout.Digit> digits = digits();
         last = digits;
         layout.apply(digits);
-        Layout.glaze(digits);
+        Liquid.apply(digits);
         appliedDx = layout.dx;
         appliedDy = layout.dy;
         // pushed back from an edge while dragging: remember where it really is
@@ -349,6 +353,13 @@ final class Editor extends View {
         }
         if (sheet) {
             mode = NONE;
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                downX = e.getRawX();
+                downY = e.getRawY();
+            } else if (e.getActionMasked() == MotionEvent.ACTION_UP && onEffectTap != null
+                    && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) < dp(12)) {
+                onEffectTap.accept(e.getRawX(), e.getRawY());
+            }
             return false;
         }
         float x = e.getRawX(), y = e.getRawY();
@@ -466,9 +477,13 @@ final class Editor extends View {
         if (hasText(decor, cancel, x, y)) {
             layout.decode(entry);
             layout.save(activity);
+            Look.decode(entryLook);
+            Look.save(activity);
         } else if (hasText(decor, "Apply", x, y)) {
             entry = layout.encode();
+            entryLook = Look.encode();
             layout.save(activity);
+            Look.save(activity);
         }
     }
 

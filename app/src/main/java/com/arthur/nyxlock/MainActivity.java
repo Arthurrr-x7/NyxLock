@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
 
         LinearLayout glassCard = card(list, this.card);
         glass = new Switch(this);
-        glass.setText("Liquid glass clock");
+        glass.setText("Liquid Glass");
         glass.setTextColor(main);
         glass.setThumbTintList(new ColorStateList(states, new int[]{accent, soft}));
         glass.setTrackTintList(new ColorStateList(states, new int[]{hero, soft}));
@@ -118,7 +118,7 @@ public class MainActivity extends Activity {
             if (!syncing) root("settings put secure " + Layout.GLASS_KEY + (on ? " 1" : " 0"), "Saved. Restart to apply.");
         });
         glassCard.addView(glass);
-        glassCard.addView(text("Glass digits on clock styles drawn with glass text", 13, soft));
+        glassCard.addView(text("Adds a Liquid Glass effect, with its own sliders, to the lock screen editor's Font tab", 13, soft));
 
         LinearLayout widgets = card(list, this.card);
         widgets.addView(text("Widgets", 17, soft));

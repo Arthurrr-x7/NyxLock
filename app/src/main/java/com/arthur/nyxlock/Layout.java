@@ -111,6 +111,7 @@ final class Layout {
     static String read(Context c) {
         fontsOn = Settings.Secure.getInt(c.getContentResolver(), FONTS_KEY, 0) != 0;
         glassOn = Settings.Secure.getInt(c.getContentResolver(), GLASS_KEY, 0) != 0;
+        Look.read(c);
         return Settings.Secure.getString(c.getContentResolver(), KEY);
     }
 
@@ -243,6 +244,10 @@ final class Layout {
         }
         for (String part : parts) for (String word : words) if (part.startsWith(word)) return true;
         return false;
+    }
+
+    static boolean isSignature(View v) {
+        return idStartsWith(v, "signature");
     }
 
     /** Date, weather and signature areas: never treated as the time. */
@@ -486,11 +491,6 @@ final class Layout {
             Stretch.set(date, 1);
             transform(date, m);
         }
-    }
-
-    /** Glass applies to any clock drawn as text, moved or not. Call after apply, so it sees the new place. */
-    static void glaze(List<Digit> digits) {
-        for (Digit d : digits) if (!d.fixed) Stretch.glass(d.view, glassOn);
     }
 
     /** The editor measures where the date goes; the lock screen repeats what the editor saved. */

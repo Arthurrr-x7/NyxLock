@@ -35,7 +35,7 @@ final class LockScreen {
             }
             List<Layout.Digit> digits = digits();
             layout.apply(digits);
-            Layout.glaze(digits);
+            Liquid.apply(digits);
             String report = digits.size() + " digit views, style " + layout.encode();
             if (!report.equals(lastReport)) {
                 lastReport = report;

@@ -32,16 +32,7 @@ final class Stretch {
     private static final java.util.Set<Integer> SHAPES = new java.util.HashSet<>();
     private static boolean hooked;
     static boolean plain; // Ink is measuring the digits as they were before stretching
-    static boolean measuring; // Ink wants the digits' shape, so the glass shading is left out
-    private static final WeakHashMap<View, Pane> PANES = new WeakHashMap<>();
-
-    /** One view's shaded digits, kept until something it was made from changes. */
-    private static final class Pane {
-        String key, outline; // everything drawn, and the part that decides the digits' shape
-        Glass.Shape shape;
-        Bitmap picture;
-    }
-
+    static boolean measuring; // Ink wants the digits' shape, so the glass is left out
     static void hook(ClassLoader loader) {
         try {
             XposedHelpers.findAndHookMethod(GLASS, loader, "onDraw", Canvas.class, new XC_MethodHook() {
@@ -49,13 +40,10 @@ final class Stretch {
                 protected void beforeHookedMethod(MethodHookParam p) {
                     View view = (View) p.thisObject;
                     Float tall = TALL.get(view);
-                    boolean glass = PANES.containsKey(view) && !measuring;
-                    if (plain || tall == null && !glass) return;
+                    if (plain || tall == null) return;
                     try {
                         TextView text = (TextView) view;
-                        float stretch = tall == null ? 1 : tall;
-                        if (glass) glass(text, (Canvas) p.args[0], stretch);
-                        else draw(text, (Canvas) p.args[0], stretch, text.getCurrentTextColor());
+                        draw(text, (Canvas) p.args[0], tall, text.getCurrentTextColor());
                         p.setResult(null);
                     } catch (Throwable t) {
                         XposedBridge.log(t); // MIUI's own drawing runs instead
@@ -89,16 +77,9 @@ final class Stretch {
         return shape < 0.6f;
     }
 
-    /** Turns the glass look on or off. Called every frame, because moving changes what shows through. */
-    static void glass(View v, boolean on) {
-        if (!on || !supports(v)) {
-            if (PANES.remove(v) != null) v.invalidate();
-            return;
-        }
-        Pane pane = PANES.get(v);
-        if (pane == null) PANES.put(v, pane = new Pane());
-        Backdrop.refresh(v.getContext());
-        if (!key((TextView) v, TALL.get(v)).equals(pane.key)) v.invalidate();
+    static float tall(View v) {
+        Float t = TALL.get(v);
+        return t == null ? 1 : t;
     }
 
     static void set(View v, float tall) {
@@ -115,7 +96,7 @@ final class Stretch {
     }
 
     /** Where the view's top left corner is on the full page, including how far we moved it. */
-    private static float[] place(View v) {
+    static float[] place(View v) {
         View page = com.arthur.nyxlock.Layout.page(v);
         float[] at = {0, 0};
         for (View step = v; step != page && step.getParent() instanceof View; step = (View) step.getParent()) {
@@ -132,46 +113,7 @@ final class Stretch {
         return at;
     }
 
-    private static String outline(TextView v, Float tall) {
-        return v.getText() + " " + v.getWidth() + "x" + v.getHeight() + " " + tall + " " + v.getTextSize() + " "
-                + System.identityHashCode(v.getTypeface());
-    }
-
-    private static String key(TextView v, Float tall) {
-        float[] at = place(v);
-        return outline(v, tall) + " " + v.getCurrentTextColor() + " " + Math.round(at[0] / 2) + ","
-                + Math.round(at[1] / 2) + " " + Backdrop.version;
-    }
-
-    /** Draws the digits as a shape, then paints that shape as glass over the wallpaper behind it. */
-    private static void glass(TextView v, Canvas canvas, float tall) {
-        Pane pane = PANES.get(v);
-        int w = v.getWidth(), h = v.getHeight();
-        if (w < 1 || h < 1) return;
-        String outline = outline(v, TALL.get(v));
-        if (!outline.equals(pane.outline)) {
-            Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            draw(v, new Canvas(picture), tall, 0xFFFFFFFF);
-            int[] cover = new int[w * h];
-            picture.getPixels(cover, 0, w, 0, 0, w, h);
-            picture.recycle();
-            for (int i = 0; i < cover.length; i++) cover[i] >>>= 24;
-            pane.shape = Glass.shape(cover, w, h);
-            pane.outline = outline;
-            pane.key = null;
-        }
-        String key = key(v, TALL.get(v));
-        if (!key.equals(pane.key)) {
-            float[] at = place(v);
-            int[] painted = Glass.paint(pane.shape, v.getCurrentTextColor(), Backdrop.pixels, Backdrop.width,
-                    Backdrop.height, at[0] / Backdrop.SHRINK, at[1] / Backdrop.SHRINK, 1f / Backdrop.SHRINK);
-            pane.picture = Bitmap.createBitmap(painted, w, h, Bitmap.Config.ARGB_8888);
-            pane.key = key;
-        }
-        canvas.drawBitmap(pane.picture, null, new RectF(0, 0, w, h), new Paint(Paint.FILTER_BITMAP_FLAG));
-    }
-
-    private static void draw(TextView v, Canvas canvas, float tall, int ink) {
+    static void draw(TextView v, Canvas canvas, float tall, int ink) {
         Layout layout = v.getLayout();
         Paint paint = v.getPaint();
         int colour = paint.getColor();

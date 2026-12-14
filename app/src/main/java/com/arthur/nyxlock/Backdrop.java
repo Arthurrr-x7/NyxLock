@@ -19,6 +19,8 @@ final class Backdrop {
     static int width, height, version;
     private static int id = Integer.MIN_VALUE;
     private static long nextCheck;
+    private static int[] sharp;
+    private static int softened = -1;
 
     static void refresh(Context context) {
         long now = SystemClock.uptimeMillis();
@@ -31,7 +33,8 @@ final class Backdrop {
             int current = manager.getWallpaperId(which);
             if (current == id) return;
             id = current;
-            pixels = null;
+            pixels = sharp = null;
+            softened = -1;
             version++;
             try (ParcelFileDescriptor file = manager.getWallpaperFile(which)) {
                 if (file == null) {
@@ -63,15 +66,26 @@ final class Backdrop {
         picture.recycle();
         screen.recycle();
 
+        width = w;
+        height = h;
+        sharp = all;
+    }
+
+    /** The wallpaper blurred as much as asked, worked out again only when that changes. */
+    static void soften(int amount) {
+        if (sharp == null || amount == softened) return;
+        int w = width, h = height;
         int[] channel = new int[w * h];
         int[] blurred = new int[w * h];
         for (int shift = 0; shift <= 16; shift += 8) {
-            for (int i = 0; i < all.length; i++) channel[i] = (all[i] >> shift) & 255;
-            Glass.blur(channel, w, h, 1); // clear glass: only takes the grain off
-            for (int i = 0; i < all.length; i++) blurred[i] |= channel[i] << shift;
+            for (int i = 0; i < sharp.length; i++) channel[i] = (sharp[i] >> shift) & 255;
+            if (amount > 0) {
+                Glass.blur(channel, w, h, amount);
+                Glass.blur(channel, w, h, amount);
+            }
+            for (int i = 0; i < sharp.length; i++) blurred[i] |= channel[i] << shift;
         }
-        width = w;
-        height = h;
         pixels = blurred;
+        softened = amount;
     }
 }
