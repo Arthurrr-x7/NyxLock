@@ -12,9 +12,9 @@ import android.os.SystemClock;
 
 import de.robv.android.xposed.XposedBridge;
 
-/** A small blurred copy of the lock wallpaper, cut to the screen's shape, for the glass to show. */
+/** A half size copy of the lock wallpaper, cut to the screen's shape, for the glass to show. */
 final class Backdrop {
-    static final int SHRINK = 4;
+    static final int SHRINK = 2;
     static int[] pixels; // null if the wallpaper cannot be read (live wallpapers, or no permission)
     static int width, height, version;
     private static int id = Integer.MIN_VALUE;
@@ -67,8 +67,7 @@ final class Backdrop {
         int[] blurred = new int[w * h];
         for (int shift = 0; shift <= 16; shift += 8) {
             for (int i = 0; i < all.length; i++) channel[i] = (all[i] >> shift) & 255;
-            Glass.blur(channel, w, h, 3);
-            Glass.blur(channel, w, h, 3);
+            Glass.blur(channel, w, h, 1); // clear glass: only takes the grain off
             for (int i = 0; i < all.length; i++) blurred[i] |= channel[i] << shift;
         }
         width = w;

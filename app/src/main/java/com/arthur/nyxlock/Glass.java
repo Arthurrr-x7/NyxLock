@@ -1,55 +1,150 @@
 package com.arthur.nyxlock;
 
-/** The liquid glass shading, on plain pixel arrays: frosted backdrop, bent edges and a bright rim. */
+/**
+ * Clear liquid glass on plain pixel arrays. The digits are treated as rounded glass: flat and clear in
+ * the middle, curving down at the outline, where the wallpaper bends and a thin line of light sits.
+ */
 final class Glass {
+    /** What depends only on the digits, so moving the clock does not work it out again. */
+    static final class Shape {
+        final int w, h;
+        final int[] cover;       // 0 to 255
+        final float[] depth;     // distance in from the outline, in pixels
+        final float[] nx, ny;    // the direction out of the glass
+        final float bevel;       // how far in the curved edge reaches
+
+        private Shape(int[] cover, int w, int h) {
+            this.w = w;
+            this.h = h;
+            this.cover = cover;
+            depth = distance(cover, w, h);
+            float deepest = 0;
+            for (float d : depth) deepest = Math.max(deepest, d);
+            bevel = Math.max(3, deepest * 0.75f);
+            int[] smooth = new int[w * h];
+            for (int i = 0; i < smooth.length; i++) smooth[i] = (int) (Math.min(depth[i], bevel) * 256);
+            int radius = Math.max(1, Math.round(bevel * 0.2f));
+            blur(smooth, w, h, radius);
+            blur(smooth, w, h, radius);
+            nx = new float[w * h];
+            ny = new float[w * h];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    float gx = smooth[y * w + Math.min(w - 1, x + 1)] - smooth[y * w + Math.max(0, x - 1)];
+                    float gy = smooth[Math.min(h - 1, y + 1) * w + x] - smooth[Math.max(0, y - 1) * w + x];
+                    float length = (float) Math.sqrt(gx * gx + gy * gy);
+                    if (length == 0) continue;
+                    nx[y * w + x] = -gx / length;
+                    ny[y * w + x] = -gy / length;
+                }
+            }
+        }
+    }
+
+    static Shape shape(int[] cover, int w, int h) {
+        return new Shape(cover, w, h);
+    }
+
     /**
-     * mask holds the digits' coverage (0 to 255) for a w by h picture. back is the blurred wallpaper,
-     * or null if it cannot be read; pixel (x, y) lies over back at (ox + x * step, oy + y * step).
-     * soft is how wide the rounded edge is, in pixels. Returns ordinary (not premultiplied) ARGB.
+     * back is the wallpaper, or null if it cannot be read; pixel (x, y) of the shape lies over back at
+     * (ox + x * step, oy + y * step). Returns ordinary (not premultiplied) ARGB.
      */
-    static int[] shade(int[] mask, int w, int h, int tint, int soft,
-                       int[] back, int bw, int bh, float ox, float oy, float step) {
-        int[] height = mask.clone();
-        blur(height, w, h, soft);
-        blur(height, w, h, soft);
+    static int[] paint(Shape s, int tint, int[] back, int bw, int bh, float ox, float oy, float step) {
+        int w = s.w, h = s.h;
         int[] out = new int[w * h];
+        int tr = (tint >> 16) & 255, tg = (tint >> 8) & 255, tb = tint & 255;
+        // white leaves the glass clear; a chosen colour stains it
+        float stain = (Math.max(tr, Math.max(tg, tb)) - Math.min(tr, Math.min(tg, tb))) / 255f;
+        float strength = 0.04f + 0.35f * stain;
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int i = y * w + x;
-                int cover = mask[i];
+                int cover = s.cover[i];
                 if (cover == 0) continue;
-                // the slope of the softened shape points from the edge into the stroke
-                float gx = height[y * w + Math.min(w - 1, x + 1)] - height[y * w + Math.max(0, x - 1)];
-                float gy = height[Math.min(h - 1, y + 1) * w + x] - height[Math.max(0, y - 1) * w + x];
-                float length = (float) Math.sqrt(gx * gx + gy * gy);
-                float nx = length > 0 ? -gx / length : 0, ny = length > 0 ? -gy / length : 0; // outwards
-                float edge = clamp((255 - height[i]) / 127f); // 0 in the middle, 1 on the outline
-                // light from the top left, with a weaker glint where it leaves at the bottom right
+                float depth = s.depth[i], nx = s.nx[i], ny = s.ny[i];
+                float edge = clamp(1 - depth / s.bevel);       // 0 where the glass is flat, 1 on the outline
+                float curve = 1 - (float) Math.sqrt(1 - edge * edge * 0.98f); // a circle's profile
+                // light from the top left, and again where it leaves at the bottom right
                 float facing = -0.6f * nx - 0.8f * ny;
-                float lit = facing > 0 ? facing : -facing * 0.6f;
-                float rim = edge * edge * (0.3f + 0.7f * lit * lit);
-                float line = clamp((edge - 0.7f) * 3); // the thin bright outline
-                rim = clamp(rim + line * (0.25f + 0.6f * lit));
+                float lit = facing > 0 ? facing : -facing * 0.8f;
+                float line = clamp(1 - (depth - 1) / Math.max(1.5f, s.bevel * 0.09f));
+                float rim = clamp(line * (0.12f + 0.88f * lit * lit * lit) + curve * lit * lit * 0.25f);
+                float shade = curve * (1 - lit) * 0.18f;       // the unlit sides darken a little
 
-                float r = (tint >> 16) & 255, g = (tint >> 8) & 255, b = tint & 255, alpha;
+                float r, g, b, alpha;
                 if (back != null) {
-                    float bend = edge * edge * soft * 5;
-                    int bx = (int) (ox + (x - nx * bend) * step), by = (int) (oy + (y - ny * bend) * step);
-                    int c = back[Math.max(0, Math.min(bh - 1, by)) * bw + Math.max(0, Math.min(bw - 1, bx))];
-                    r = mix(mix((c >> 16) & 255, r, 0.22f), 255, 0.10f);
-                    g = mix(mix((c >> 8) & 255, g, 0.22f), 255, 0.10f);
-                    b = mix(mix(c & 255, b, 0.22f), 255, 0.10f);
+                    // the curved edge pulls in what lies beyond it, red a little less far than blue
+                    float bend = curve * s.bevel * 2.1f;
+                    float px = x * step + ox, py = y * step + oy, qx = nx * bend * step, qy = ny * bend * step;
+                    r = (sample(back, bw, bh, px + qx * 0.97f, py + qy * 0.97f) >> 16) & 255;
+                    g = (sample(back, bw, bh, px + qx, py + qy) >> 8) & 255;
+                    b = sample(back, bw, bh, px + qx * 1.03f, py + qy * 1.03f) & 255;
+                    float grey = 0.3f * r + 0.59f * g + 0.11f * b;
+                    r = limit(grey + (r - grey) * 1.18f + 10); // a touch richer and brighter than behind
+                    g = limit(grey + (g - grey) * 1.18f + 10);
+                    b = limit(grey + (b - grey) * 1.18f + 10);
+                    r = mix(r, tr, strength) * (1 - shade);
+                    g = mix(g, tg, strength) * (1 - shade);
+                    b = mix(b, tb, strength) * (1 - shade);
                     alpha = 1;
                 } else {
-                    alpha = clamp(0.34f + 0.6f * rim);
+                    r = tr;
+                    g = tg;
+                    b = tb;
+                    alpha = clamp(0.14f + 0.25f * curve + rim);
                 }
-                r = mix(r, 255, clamp(rim));
-                g = mix(g, 255, clamp(rim));
-                b = mix(b, 255, clamp(rim));
+                r = mix(r, 255, rim);
+                g = mix(g, 255, rim);
+                b = mix(b, 255, rim);
                 out[i] = (int) (cover * alpha + 0.5f) << 24 | (int) r << 16 | (int) g << 8 | (int) b;
             }
         }
         return out;
+    }
+
+    /** The colour at a point between pixels, so bent edges stay smooth. */
+    private static int sample(int[] back, int w, int h, float x, float y) {
+        x = Math.max(0, Math.min(w - 1.001f, x));
+        y = Math.max(0, Math.min(h - 1.001f, y));
+        int ix = (int) x, iy = (int) y, i = iy * w + ix;
+        int fx = (int) ((x - ix) * 256), fy = (int) ((y - iy) * 256);
+        int a = back[i], b = back[i + 1], c = back[i + w], d = back[i + w + 1];
+        int out = 0;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            int top = ((a >> shift) & 255) * (256 - fx) + ((b >> shift) & 255) * fx;
+            int bottom = ((c >> shift) & 255) * (256 - fx) + ((d >> shift) & 255) * fx;
+            out |= (top * (256 - fy) + bottom * fy) >> 16 << shift;
+        }
+        return out;
+    }
+
+    /** How far each covered pixel is from the nearest uncovered one (two sweeps, near enough to true). */
+    private static float[] distance(int[] cover, int w, int h) {
+        float[] d = new float[w * h];
+        for (int i = 0; i < d.length; i++) d[i] = cover[i] >= 128 ? 1e6f : 0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                if (d[i] == 0) continue;
+                if (x == 0 || y == 0 || x == w - 1) d[i] = Math.min(d[i], 1);
+                if (x > 0) d[i] = Math.min(d[i], d[i - 1] + 1);
+                if (y > 0) d[i] = Math.min(d[i], d[i - w] + 1);
+                if (x > 0 && y > 0) d[i] = Math.min(d[i], d[i - w - 1] + 1.41f);
+                if (x < w - 1 && y > 0) d[i] = Math.min(d[i], d[i - w + 1] + 1.41f);
+            }
+        }
+        for (int y = h - 1; y >= 0; y--) {
+            for (int x = w - 1; x >= 0; x--) {
+                int i = y * w + x;
+                if (d[i] == 0) continue;
+                if (y == h - 1) d[i] = Math.min(d[i], 1);
+                if (x < w - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+                if (y < h - 1) d[i] = Math.min(d[i], d[i + w] + 1);
+                if (x < w - 1 && y < h - 1) d[i] = Math.min(d[i], d[i + w + 1] + 1.41f);
+                if (x > 0 && y < h - 1) d[i] = Math.min(d[i], d[i + w - 1] + 1.41f);
+            }
+        }
+        return d;
     }
 
     /** A box blur of single channel values, across and then down. */
@@ -71,6 +166,10 @@ final class Glass {
 
     private static float mix(float a, float b, float t) {
         return a + (b - a) * t;
+    }
+
+    private static float limit(float v) {
+        return v < 0 ? 0 : v > 255 ? 255 : v;
     }
 
     private static float clamp(float v) {
