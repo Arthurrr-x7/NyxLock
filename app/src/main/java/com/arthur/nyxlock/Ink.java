@@ -29,10 +29,12 @@ final class Ink {
         RectF found = known.get(key);
         if (found == null) {
             Stretch.plain = tall == 1;
+            Stretch.measuring = true;
             try {
                 found = painted(v, tall);
             } finally {
                 Stretch.plain = false;
+                Stretch.measuring = false;
             }
             if (found == null) found = letters(v, tall);
             if (found == null) found = new RectF(0, 0, v.getWidth(), v.getHeight() * tall);

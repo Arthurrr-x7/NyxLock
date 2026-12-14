@@ -2,11 +2,13 @@ package com.arthur.nyxlock;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.text.Layout;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.widget.TextView;
 
@@ -30,16 +32,29 @@ final class Stretch {
     private static final java.util.Set<Integer> SHAPES = new java.util.HashSet<>();
     private static boolean hooked;
     static boolean plain; // Ink is measuring the digits as they were before stretching
+    static boolean measuring; // Ink wants the digits' shape, so the glass shading is left out
+    private static final WeakHashMap<View, Pane> PANES = new WeakHashMap<>();
+
+    /** One view's shaded digits, kept until something it was made from changes. */
+    private static final class Pane {
+        String key;
+        Bitmap picture;
+    }
 
     static void hook(ClassLoader loader) {
         try {
             XposedHelpers.findAndHookMethod(GLASS, loader, "onDraw", Canvas.class, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
-                    Float tall = TALL.get((View) p.thisObject);
-                    if (tall == null || plain) return;
+                    View view = (View) p.thisObject;
+                    Float tall = TALL.get(view);
+                    boolean glass = PANES.containsKey(view) && !measuring;
+                    if (plain || tall == null && !glass) return;
                     try {
-                        draw((TextView) p.thisObject, (Canvas) p.args[0], tall);
+                        TextView text = (TextView) view;
+                        float stretch = tall == null ? 1 : tall;
+                        if (glass) glass(text, (Canvas) p.args[0], stretch);
+                        else draw(text, (Canvas) p.args[0], stretch, text.getCurrentTextColor());
                         p.setResult(null);
                     } catch (Throwable t) {
                         XposedBridge.log(t); // MIUI's own drawing runs instead
@@ -73,6 +88,18 @@ final class Stretch {
         return shape < 0.6f;
     }
 
+    /** Turns the glass look on or off. Called every frame, because moving changes what shows through. */
+    static void glass(View v, boolean on) {
+        if (!on || !supports(v)) {
+            if (PANES.remove(v) != null) v.invalidate();
+            return;
+        }
+        Pane pane = PANES.get(v);
+        if (pane == null) PANES.put(v, pane = new Pane());
+        Backdrop.refresh(v.getContext());
+        if (!key((TextView) v, TALL.get(v)).equals(pane.key)) v.invalidate();
+    }
+
     static void set(View v, float tall) {
         room(v, tall);
         Float old = TALL.get(v);
@@ -86,11 +113,64 @@ final class Stretch {
         v.invalidate();
     }
 
-    private static void draw(TextView v, Canvas canvas, float tall) {
+    /** Where the view's top left corner is on the full page, including how far we moved it. */
+    private static float[] place(View v) {
+        View page = com.arthur.nyxlock.Layout.page(v);
+        float[] at = {0, 0};
+        for (View step = v; step != page && step.getParent() instanceof View; step = (View) step.getParent()) {
+            Matrix moved = step.getAnimationMatrix();
+            if (moved != null) moved.mapPoints(at);
+            step.getMatrix().mapPoints(at);
+            View parent = (View) step.getParent();
+            at[0] += step.getLeft() - parent.getScrollX();
+            at[1] += step.getTop() - parent.getScrollY();
+        }
+        DisplayMetrics screen = v.getResources().getDisplayMetrics();
+        at[0] *= screen.widthPixels / (float) Math.max(1, page.getWidth());
+        at[1] *= screen.heightPixels / (float) Math.max(1, page.getHeight());
+        return at;
+    }
+
+    private static String key(TextView v, Float tall) {
+        float[] at = place(v);
+        return v.getText() + " " + v.getWidth() + "x" + v.getHeight() + " " + tall + " " + v.getTextSize() + " "
+                + System.identityHashCode(v.getTypeface()) + " " + v.getCurrentTextColor() + " "
+                + Math.round(at[0] / 4) + "," + Math.round(at[1] / 4) + " " + Backdrop.version;
+    }
+
+    /** Draws the digits as a shape at half size, shades that as glass, and shows the result. */
+    private static void glass(TextView v, Canvas canvas, float tall) {
+        Pane pane = PANES.get(v);
+        int w = v.getWidth() / 2, h = v.getHeight() / 2;
+        if (w < 1 || h < 1) return;
+        String key = key(v, TALL.get(v));
+        if (!key.equals(pane.key) || pane.picture == null) {
+            Bitmap shape = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas into = new Canvas(shape);
+            into.scale(0.5f, 0.5f);
+            draw(v, into, tall, 0xFFFFFFFF);
+            int[] mask = new int[w * h];
+            shape.getPixels(mask, 0, w, 0, 0, w, h);
+            shape.recycle();
+            for (int i = 0; i < mask.length; i++) mask[i] >>>= 24;
+            Rect zero = new Rect();
+            v.getPaint().getTextBounds("0", 0, 1, zero);
+            int soft = Math.max(2, Math.round(zero.width() * 0.025f));
+            float[] at = place(v);
+            int[] shaded = Glass.shade(mask, w, h, v.getCurrentTextColor(), soft, Backdrop.pixels,
+                    Backdrop.width, Backdrop.height, at[0] / Backdrop.SHRINK, at[1] / Backdrop.SHRINK,
+                    2f / Backdrop.SHRINK);
+            pane.picture = Bitmap.createBitmap(shaded, w, h, Bitmap.Config.ARGB_8888);
+            pane.key = key;
+        }
+        canvas.drawBitmap(pane.picture, null, new RectF(0, 0, w * 2, h * 2), new Paint(Paint.FILTER_BITMAP_FLAG));
+    }
+
+    private static void draw(TextView v, Canvas canvas, float tall, int ink) {
         Layout layout = v.getLayout();
         Paint paint = v.getPaint();
         int colour = paint.getColor();
-        paint.setColor(v.getCurrentTextColor());
+        paint.setColor(ink);
         Rect zero = new Rect();
         paint.getTextBounds("0", 0, 1, zero);
         float height = zero.height(), extra = (tall - 1) * height;

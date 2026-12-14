@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     private final View[] pages = new View[2];
     private final TextView[] tabs = new TextView[2];
     private TextView status;
-    private Switch fonts;
+    private Switch fonts, glass;
     private boolean syncing;
 
     @Override
@@ -99,12 +99,26 @@ public class MainActivity extends Activity {
         fonts.setThumbTintList(new ColorStateList(states, new int[]{accent, soft}));
         fonts.setTrackTintList(new ColorStateList(states, new int[]{hero, soft}));
         fonts.setTextSize(17);
-        fonts.setChecked(fontsOn());
+        fonts.setChecked(isOn(Layout.FONTS_KEY));
         fonts.setOnCheckedChangeListener((view, on) -> {
             if (!syncing) root("settings put secure " + Layout.FONTS_KEY + (on ? " 1" : " 0"), "Saved. Restart to apply.");
         });
         fontCard.addView(fonts);
         fontCard.addView(text("Adds the phone's fonts to the lock screen editor's Font tab", 13, soft));
+
+        LinearLayout glassCard = card(list, this.card);
+        glass = new Switch(this);
+        glass.setText("Liquid glass clock");
+        glass.setTextColor(main);
+        glass.setThumbTintList(new ColorStateList(states, new int[]{accent, soft}));
+        glass.setTrackTintList(new ColorStateList(states, new int[]{hero, soft}));
+        glass.setTextSize(17);
+        glass.setChecked(isOn(Layout.GLASS_KEY));
+        glass.setOnCheckedChangeListener((view, on) -> {
+            if (!syncing) root("settings put secure " + Layout.GLASS_KEY + (on ? " 1" : " 0"), "Saved. Restart to apply.");
+        });
+        glassCard.addView(glass);
+        glassCard.addView(text("Glass digits on clock styles drawn with glass text", 13, soft));
 
         LinearLayout widgets = card(list, this.card);
         widgets.addView(text("Widgets", 17, soft));
@@ -204,8 +218,8 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private boolean fontsOn() {
-        return Settings.Secure.getInt(getContentResolver(), Layout.FONTS_KEY, 0) != 0;
+    private boolean isOn(String key) {
+        return Settings.Secure.getInt(getContentResolver(), key, 0) != 0;
     }
 
     private String version() {
@@ -242,7 +256,8 @@ public class MainActivity extends Activity {
                 status.setText(worked ? "Root access granted" : "No root access: allow NyxLock in your root manager");
                 // show what is really saved, so a refused root request does not leave the switch lying
                 syncing = true;
-                fonts.setChecked(fontsOn());
+                fonts.setChecked(isOn(Layout.FONTS_KEY));
+                glass.setChecked(isOn(Layout.GLASS_KEY));
                 syncing = false;
                 if (done != null) {
                     Toast.makeText(this, worked ? done : "That needs root access", Toast.LENGTH_LONG).show();

@@ -153,6 +153,7 @@ final class Editor extends View {
         List<Layout.Digit> digits = digits();
         last = digits;
         layout.apply(digits);
+        Layout.glaze(digits);
         appliedDx = layout.dx;
         appliedDy = layout.dy;
         // pushed back from an edge while dragging: remember where it really is

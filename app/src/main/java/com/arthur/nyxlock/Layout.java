@@ -30,7 +30,8 @@ import de.robv.android.xposed.XposedHelpers;
 final class Layout {
     static final String KEY = "nyxlock_layout3";
     static final String FONTS_KEY = "nyxlock_fonts_enabled";
-    static volatile boolean fontsOn; // the switch in the NyxLock app
+    static final String GLASS_KEY = "nyxlock_glass_enabled";
+    static volatile boolean fontsOn, glassOn; // the switches in the NyxLock app
     private static final java.util.Set<String> NO_PART = new java.util.HashSet<>();
     private static final HashMap<Integer, String[]> ID_PARTS = new HashMap<>();
     private static final Pattern TIME = Pattern.compile("[^\\p{L}/.,\\-]*\\p{Nd}[^\\p{L}/.,\\-]*");
@@ -109,6 +110,7 @@ final class Layout {
 
     static String read(Context c) {
         fontsOn = Settings.Secure.getInt(c.getContentResolver(), FONTS_KEY, 0) != 0;
+        glassOn = Settings.Secure.getInt(c.getContentResolver(), GLASS_KEY, 0) != 0;
         return Settings.Secure.getString(c.getContentResolver(), KEY);
     }
 
@@ -484,6 +486,11 @@ final class Layout {
             Stretch.set(date, 1);
             transform(date, m);
         }
+    }
+
+    /** Glass applies to any clock drawn as text, moved or not. Call after apply, so it sees the new place. */
+    static void glaze(List<Digit> digits) {
+        for (Digit d : digits) if (!d.fixed) Stretch.glass(d.view, glassOn);
     }
 
     /** The editor measures where the date goes; the lock screen repeats what the editor saved. */
