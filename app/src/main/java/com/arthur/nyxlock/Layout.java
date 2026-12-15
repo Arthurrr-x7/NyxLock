@@ -112,7 +112,7 @@ final class Layout {
         fontsOn = Settings.Secure.getInt(c.getContentResolver(), FONTS_KEY, 0) != 0;
         glassOn = Settings.Secure.getInt(c.getContentResolver(), GLASS_KEY, 0) != 0;
         Look.read(c);
-        Widgets.chosen = Settings.Secure.getInt(c.getContentResolver(), Widgets.KEY, 0);
+        Widgets.saved = Settings.Secure.getString(c.getContentResolver(), Widgets.KEY);
         return Settings.Secure.getString(c.getContentResolver(), KEY);
     }
 

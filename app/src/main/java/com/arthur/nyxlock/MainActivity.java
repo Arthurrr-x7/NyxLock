@@ -1,6 +1,11 @@
 package com.arthur.nyxlock;
 
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.content.ComponentName;
+import android.appwidget.AppWidgetProviderInfo;
+import android.appwidget.AppWidgetManager;
+import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -20,6 +25,8 @@ import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Home and Info pages with a floating bar. Settings are written with root, so both hooked apps see them. */
 public class MainActivity extends Activity {
@@ -31,7 +38,6 @@ public class MainActivity extends Activity {
     private TextView status;
     private Switch fonts, glass;
     private boolean syncing;
-    private final Switch[] widgetSwitches = new Switch[3];
 
     @Override
     protected void onCreate(Bundle state) {
@@ -123,26 +129,16 @@ public class MainActivity extends Activity {
 
         LinearLayout widgets = card(list, this.card);
         widgets.addView(text("Widgets", 17, main));
-        widgets.addView(text("Shown under the clock on the lock screen", 13, soft));
-        String[] kinds = {"Battery", "Date", "Next alarm"};
-        for (int i = 0; i < kinds.length; i++) {
-            final int bit = 1 << i;
-            Switch s = new Switch(this);
-            s.setText(kinds[i]);
-            s.setTextColor(main);
-            s.setTextSize(16);
-            s.setThumbTintList(new ColorStateList(states, new int[]{accent, soft}));
-            s.setTrackTintList(new ColorStateList(states, new int[]{hero, soft}));
-            s.setPadding(0, dp(8), 0, 0);
-            s.setChecked((chosenWidgets() & bit) != 0);
-            s.setOnCheckedChangeListener((view, on) -> {
-                if (syncing) return;
-                int now = on ? chosenWidgets() | bit : chosenWidgets() & ~bit;
-                root("settings put secure " + Widgets.KEY + " " + now, "Saved");
-            });
-            widgetSwitches[i] = s;
-            widgets.addView(s);
-        }
+        widgets.addView(text("Put them anywhere on the lock screen. Anyone who sees the lock screen can read them.", 13, soft));
+        button(widgets, "Add or remove widgets", this::pick);
+        button(widgets, "Move and resize", () -> {
+            List<Items.Item> items = items();
+            if (items.isEmpty()) {
+                Toast.makeText(this, "Add a widget first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Arrange.show(this, items, this::widgetName, this::saveItems);
+        });
 
         LinearLayout restart = card(list, this.card);
         restart.addView(text("Restart System UI", 17, main));
@@ -238,8 +234,93 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private int chosenWidgets() {
-        return Settings.Secure.getInt(getContentResolver(), Widgets.KEY, 0);
+    private void button(LinearLayout card, String label, Runnable action) {
+        TextView b = text(label, 15, onAccent);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(round(accent, 22));
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+        lp.topMargin = dp(10);
+        card.addView(b, lp);
+    }
+
+    private List<Items.Item> items() {
+        return Items.decode(Settings.Secure.getString(getContentResolver(), Widgets.KEY));
+    }
+
+    private String widgetName(String key) {
+        if (key.equals("battery")) return "Battery";
+        if (key.equals("date")) return "Date";
+        if (key.equals("alarm")) return "Next alarm";
+        ComponentName wanted = ComponentName.unflattenFromString(key.substring(Items.APP.length()));
+        for (AppWidgetProviderInfo info : AppWidgetManager.getInstance(this).getInstalledProviders()) {
+            if (info.provider.equals(wanted)) return appName(info);
+        }
+        return key;
+    }
+
+    private String appName(AppWidgetProviderInfo info) {
+        PackageManager packages = getPackageManager();
+        String label = info.loadLabel(packages);
+        try {
+            String app = String.valueOf(packages.getApplicationLabel(
+                    packages.getApplicationInfo(info.provider.getPackageName(), 0)));
+            return label.equals(app) ? app : app + ": " + label;
+        } catch (PackageManager.NameNotFoundException e) {
+            return label;
+        }
+    }
+
+    /** Ours first, then every widget any installed app offers. */
+    private void pick() {
+        List<String> keys = new ArrayList<>(), names = new ArrayList<>();
+        keys.add("battery");
+        keys.add("date");
+        keys.add("alarm");
+        for (String key : keys) names.add(widgetName(key));
+        float density = getResources().getDisplayMetrics().density;
+        List<int[]> sizes = new ArrayList<>();
+        for (int i = 0; i < 3; i++) sizes.add(new int[]{100, 62});
+        List<AppWidgetProviderInfo> providers =
+                new ArrayList<>(AppWidgetManager.getInstance(this).getInstalledProviders());
+        providers.sort((a, b) -> appName(a).compareToIgnoreCase(appName(b)));
+        for (AppWidgetProviderInfo info : providers) {
+            keys.add(Items.APP + info.provider.flattenToString());
+            names.add(appName(info));
+            sizes.add(new int[]{Math.max(110, Math.min(360, Math.round(info.minWidth / density))),
+                    Math.max(60, Math.min(360, Math.round(info.minHeight / density)))});
+        }
+        List<Items.Item> items = items();
+        boolean[] on = new boolean[keys.size()];
+        for (Items.Item item : items) {
+            int at = keys.indexOf(item.key);
+            if (at >= 0) on[at] = true;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Lock screen widgets")
+                .setMultiChoiceItems(names.toArray(new CharSequence[0]), on, (dialog, which, checked) -> on[which] = checked)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    List<Items.Item> next = new ArrayList<>();
+                    for (int i = 0; i < keys.size(); i++) {
+                        if (!on[i]) continue;
+                        Items.Item item = null;
+                        for (Items.Item old : items) if (old.key.equals(keys.get(i))) item = old;
+                        if (item == null) {
+                            item = new Items.Item(keys.get(i), sizes.get(i)[0], sizes.get(i)[1]);
+                            item.y = 0.4f + 0.11f * (next.size() % 5); // not on top of each other
+                        }
+                        next.add(item);
+                    }
+                    saveItems(next);
+                })
+                .show();
+    }
+
+    private void saveItems(List<Items.Item> items) {
+        // System UI may only show other apps' widgets once it has been allowed to
+        root("cmd appwidget grantbind --package com.android.systemui --user 0; settings put secure "
+                + Widgets.KEY + " '" + Items.encode(items).replace("'", "") + "'", "Saved");
     }
 
     private boolean isOn(String key) {
@@ -282,9 +363,6 @@ public class MainActivity extends Activity {
                 syncing = true;
                 fonts.setChecked(isOn(Layout.FONTS_KEY));
                 glass.setChecked(isOn(Layout.GLASS_KEY));
-                for (int i = 0; i < widgetSwitches.length; i++) {
-                    widgetSwitches[i].setChecked((chosenWidgets() & 1 << i) != 0);
-                }
                 syncing = false;
                 if (done != null) {
                     Toast.makeText(this, worked ? done : "That needs root access", Toast.LENGTH_LONG).show();

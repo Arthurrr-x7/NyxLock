@@ -92,7 +92,7 @@ final class Backdrop {
             }
             for (int i = 0; i < sharp.length; i++) out[i] |= channel[i] << shift;
         }
-        if (SOFT.size() > 2) SOFT.clear(); // a slider being dragged
+        if (SOFT.size() > 3) SOFT.clear(); // a slider being dragged
         SOFT.put(amount, soft = new Soft(out, Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)));
         return soft;
     }

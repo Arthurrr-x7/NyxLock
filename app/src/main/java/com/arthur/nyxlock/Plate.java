@@ -17,9 +17,11 @@ import android.view.View;
 final class Plate extends Drawable {
     private final View view;
     private final int wide, high, round; // dp
+    private final int blur; // of the glass
     private Pane pane;
 
-    Plate(View view, int wide, int high, int round) {
+    Plate(View view, int wide, int high, int round, int blur) {
+        this.blur = blur;
         this.view = view;
         this.wide = wide;
         this.high = high;
@@ -38,7 +40,7 @@ final class Plate extends Drawable {
         canvas.translate(left, top);
         if (Liquid.on()) {
             if (pane == null) pane = shape(w, h, radius, density);
-            pane.draw(canvas, corner, 0xFFFFFFFF, 2, 100, 90, 0);
+            pane.draw(canvas, corner, 0xFFFFFFFF, blur, 100, 90, 0);
         } else {
             frosted(canvas, corner, w, h, radius);
         }

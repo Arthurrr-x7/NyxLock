@@ -15,6 +15,7 @@ final class LockScreen {
     private final Layout layout = new Layout();
     private final Shortcuts shortcuts = new Shortcuts();
     private final Widgets widgets = new Widgets();
+    private final Keypad keypad = new Keypad();
     private final Class<?> clockType;
     private ViewGroup container;
     private final java.util.Set<View> watched =
@@ -39,7 +40,7 @@ final class LockScreen {
             layout.apply(digits);
             Liquid.apply(digits);
             shortcuts.apply(container.getRootView());
-            widgets.apply(container, layout, digits);
+            if (!keypad.showing) widgets.apply(container);
             String report = digits.size() + " digit views, style " + layout.encode();
             if (!report.equals(lastReport)) {
                 lastReport = report;
@@ -60,6 +61,13 @@ final class LockScreen {
         nextRead = 0;
         if (!watched.add(c)) return;
         c.getViewTreeObserver().addOnPreDrawListener(() -> {
+            try {
+                // the PIN screen can show while the clock is hidden
+                if (c.isAttachedToWindow()) keypad.apply(c.getRootView());
+                if (keypad.showing) widgets.hide();
+            } catch (Throwable t) {
+                XposedBridge.log(t);
+            }
             if (c.isAttachedToWindow() && c.isShown()) {
                 container = c;
                 preDraw.onPreDraw();
@@ -90,11 +98,6 @@ final class LockScreen {
 
     /** Pushes notifications down when the clock reaches lower. They never move up, the date stays put. */
     int adjustBottom(int bottom) {
-        // notifications start under the widgets
-        return bottom <= 0 ? bottom : Math.max(clockBottom(bottom), widgets.bottom());
-    }
-
-    private int clockBottom(int bottom) {
         try {
             if (!layout.moved() || bottom <= 0 || container == null || layout.shown.isEmpty()
                     || layout.shown.equals(layout.base)) return bottom;

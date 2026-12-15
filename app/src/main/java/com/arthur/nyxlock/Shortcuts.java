@@ -43,7 +43,7 @@ final class Shortcuts {
         lastLook = look;
         for (View v : found) {
             if (!(v.getBackground() instanceof Plate)) {
-                v.setBackground(new Plate(v, 52, 52, 26));
+                v.setBackground(new Plate(v, 52, 52, 26, 2));
                 for (View p = v; p.getParent() instanceof ViewGroup; p = (View) p.getParent()) {
                     ((ViewGroup) p.getParent()).setClipChildren(false);
                 }
