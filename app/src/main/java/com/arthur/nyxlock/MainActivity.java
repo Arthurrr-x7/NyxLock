@@ -1,11 +1,6 @@
 package com.arthur.nyxlock;
 
 import android.app.Activity;
-import android.content.pm.PackageManager;
-import android.content.ComponentName;
-import android.appwidget.AppWidgetProviderInfo;
-import android.appwidget.AppWidgetManager;
-import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -73,7 +68,7 @@ public class MainActivity extends Activity {
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         if (bars != null) bars.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
         show(state == null ? 0 : state.getInt("page"));
-        root("id", null);
+        root("cmd appwidget grantbind --package com.android.systemui --user 0; id", null);
     }
 
     @Override
@@ -129,7 +124,7 @@ public class MainActivity extends Activity {
 
         LinearLayout widgets = card(list, this.card);
         widgets.addView(text("Widgets", 17, main));
-        widgets.addView(text("Put them anywhere on the lock screen. Anyone who sees the lock screen can read them.", 13, soft));
+        widgets.addView(text("Also editable from the Widgets button in the lock screen editor. Anyone who sees the lock screen can read them.", 13, soft));
         button(widgets, "Add or remove widgets", this::pick);
         button(widgets, "Move and resize", () -> {
             List<Items.Item> items = items();
@@ -137,7 +132,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Add a widget first", Toast.LENGTH_SHORT).show();
                 return;
             }
-            Arrange.show(this, items, this::widgetName, this::saveItems);
+            Arrange.show(this, items, this::saveItems);
         });
 
         LinearLayout restart = card(list, this.card);
@@ -248,73 +243,8 @@ public class MainActivity extends Activity {
         return Items.decode(Settings.Secure.getString(getContentResolver(), Widgets.KEY));
     }
 
-    private String widgetName(String key) {
-        if (key.equals("battery")) return "Battery";
-        if (key.equals("date")) return "Date";
-        if (key.equals("alarm")) return "Next alarm";
-        ComponentName wanted = ComponentName.unflattenFromString(key.substring(Items.APP.length()));
-        for (AppWidgetProviderInfo info : AppWidgetManager.getInstance(this).getInstalledProviders()) {
-            if (info.provider.equals(wanted)) return appName(info);
-        }
-        return key;
-    }
-
-    private String appName(AppWidgetProviderInfo info) {
-        PackageManager packages = getPackageManager();
-        String label = info.loadLabel(packages);
-        try {
-            String app = String.valueOf(packages.getApplicationLabel(
-                    packages.getApplicationInfo(info.provider.getPackageName(), 0)));
-            return label.equals(app) ? app : app + ": " + label;
-        } catch (PackageManager.NameNotFoundException e) {
-            return label;
-        }
-    }
-
-    /** Ours first, then every widget any installed app offers. */
     private void pick() {
-        List<String> keys = new ArrayList<>(), names = new ArrayList<>();
-        keys.add("battery");
-        keys.add("date");
-        keys.add("alarm");
-        for (String key : keys) names.add(widgetName(key));
-        float density = getResources().getDisplayMetrics().density;
-        List<int[]> sizes = new ArrayList<>();
-        for (int i = 0; i < 3; i++) sizes.add(new int[]{100, 62});
-        List<AppWidgetProviderInfo> providers =
-                new ArrayList<>(AppWidgetManager.getInstance(this).getInstalledProviders());
-        providers.sort((a, b) -> appName(a).compareToIgnoreCase(appName(b)));
-        for (AppWidgetProviderInfo info : providers) {
-            keys.add(Items.APP + info.provider.flattenToString());
-            names.add(appName(info));
-            sizes.add(new int[]{Math.max(110, Math.min(360, Math.round(info.minWidth / density))),
-                    Math.max(60, Math.min(360, Math.round(info.minHeight / density)))});
-        }
-        List<Items.Item> items = items();
-        boolean[] on = new boolean[keys.size()];
-        for (Items.Item item : items) {
-            int at = keys.indexOf(item.key);
-            if (at >= 0) on[at] = true;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Lock screen widgets")
-                .setMultiChoiceItems(names.toArray(new CharSequence[0]), on, (dialog, which, checked) -> on[which] = checked)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", (dialog, which) -> {
-                    List<Items.Item> next = new ArrayList<>();
-                    for (int i = 0; i < keys.size(); i++) {
-                        if (!on[i]) continue;
-                        Items.Item item = null;
-                        for (Items.Item old : items) if (old.key.equals(keys.get(i))) item = old;
-                        if (item == null) {
-                            item = new Items.Item(keys.get(i), sizes.get(i)[0], sizes.get(i)[1]);
-                            item.y = 0.4f + 0.11f * (next.size() % 5); // not on top of each other
-                        }
-                        next.add(item);
-                    }
-                    saveItems(next);
-                })
-                .show();
+        Catalog.choose(this, 0, items(), this::saveItems);
     }
 
     private void saveItems(List<Items.Item> items) {

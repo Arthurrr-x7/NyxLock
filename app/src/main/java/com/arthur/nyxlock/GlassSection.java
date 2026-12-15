@@ -96,8 +96,7 @@ final class GlassSection {
         SeekBar bar = new SeekBar(context);
         bar.setMax(max);
         bar.setProgress(now);
-        bar.setProgressTintList(ColorStateList.valueOf(0xFF0A84FF));
-        bar.setThumbTintList(ColorStateList.valueOf(0xFFFFFFFF));
+        Slider.style(bar);
         // the sheet must not take a sideways drag for its own
         bar.setOnTouchListener((v, e) -> {
             v.getParent().requestDisallowInterceptTouchEvent(true);
@@ -120,7 +119,7 @@ final class GlassSection {
                 Look.save(context);
             }
         });
-        into.addView(bar, new LinearLayout.LayoutParams(-1, (int) (36 * d)));
+        into.addView(bar, new LinearLayout.LayoutParams(-1, (int) (40 * d)));
     }
 
     private static void tints(LinearLayout into, Editor editor, float d) {

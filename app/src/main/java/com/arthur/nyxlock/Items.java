@@ -20,6 +20,24 @@ final class Items {
         }
     }
 
+    /** Whether two widgets cover each other on a screen of this size in dp. */
+    static boolean overlap(Item a, Item b, float screenW, float screenH) {
+        return Math.abs(a.x - b.x) * screenW < (a.w + b.w) / 2f - 2
+                && Math.abs(a.y - b.y) * screenH < (a.h + b.h) / 2f - 2;
+    }
+
+    /** Puts a new widget below the clock where nothing else is, if there is such a place. */
+    static void placeFree(List<Item> others, Item item, float screenW, float screenH) {
+        float half = item.h / 2f / screenH;
+        for (float top = 0.3f; top + 2 * half <= 0.88f; top += 0.02f) {
+            item.y = top + half;
+            boolean free = true;
+            for (Item other : others) free &= !overlap(item, other, screenW, screenH);
+            if (free) return;
+        }
+        item.y = 0.5f;
+    }
+
     static List<Item> decode(String s) {
         List<Item> out = new ArrayList<>();
         if (s == null) return out;

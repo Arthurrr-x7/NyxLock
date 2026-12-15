@@ -1,9 +1,6 @@
 package com.arthur.nyxlock;
 
 import android.content.Context;
-import android.graphics.drawable.ClipDrawable;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.LayerDrawable;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -82,7 +79,7 @@ final class FontSection {
             public void onStopTrackingTouch(SeekBar bar) {
             }
         });
-        style(width, d);
+        Slider.style(width);
         wide.addView(width, new LinearLayout.LayoutParams(-1, (int) (40 * d)));
         section.addView(wide);
         column.addView(section, 0, new LinearLayout.LayoutParams(-1, -2));
@@ -140,35 +137,6 @@ final class FontSection {
             lp.rightMargin = (int) (8 * d);
             row.addView(chip, lp);
         }
-    }
-
-    /** A thick rounded bar with a white knob, like the slider already in this sheet. */
-    private static void style(SeekBar bar, float d) {
-        int height = (int) (28 * d);
-        GradientDrawable track = pill(0x33FFFFFF, height), fill = pill(0xFF0A84FF, height);
-        LayerDrawable layers = new LayerDrawable(new Drawable[]{track,
-                new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL)});
-        layers.setId(0, android.R.id.background);
-        layers.setId(1, android.R.id.progress);
-        layers.setLayerHeight(0, height);
-        layers.setLayerHeight(1, height);
-        layers.setLayerGravity(0, Gravity.CENTER_VERTICAL);
-        layers.setLayerGravity(1, Gravity.CENTER_VERTICAL);
-        bar.setProgressDrawable(layers);
-        bar.setProgressTintList(null);
-        GradientDrawable knob = pill(0xFFFFFFFF, height);
-        knob.setSize((int) (22 * d), (int) (22 * d));
-        bar.setThumb(knob);
-        bar.setThumbTintList(null);
-        bar.setSplitTrack(false);
-        bar.setPadding((int) (14 * d), 0, (int) (14 * d), 0);
-    }
-
-    private static GradientDrawable pill(int colour, int height) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(colour);
-        g.setCornerRadius(height / 2f);
-        return g;
     }
 
     /** The first vertical list inside the font tab, or the list the tab itself sits in. */
