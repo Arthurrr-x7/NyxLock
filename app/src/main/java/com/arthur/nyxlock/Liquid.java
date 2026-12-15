@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Shader;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -26,6 +27,8 @@ import de.robv.android.xposed.XposedBridge;
 final class Liquid {
     private static final class Entry {
         String key, outline;
+        long cutAt;
+        boolean rough;
         Pane pane; // null while unknown, and for a filled rectangle such as a picture
     }
 
@@ -228,9 +231,14 @@ final class Liquid {
         int w = v.getWidth(), h = v.getHeight();
         if (w < 1 || h < 1 || w * h > 4000000) return false;
         String outline = outline(v);
-        if (!outline.equals(entry.outline)) {
-            entry.pane = cut(v, w, h);
+        long now = SystemClock.uptimeMillis();
+        boolean changed = !outline.equals(entry.outline);
+        if (changed || entry.rough && now - entry.cutAt >= 250) {
+            entry.rough = changed && now - entry.cutAt < 250; // being resized
+            entry.pane = cut(v, w, h, entry.rough ? Pane.ROUGH : Pane.FULL);
             entry.outline = outline;
+            entry.cutAt = now;
+            if (entry.rough) v.postInvalidateDelayed(300);
         }
         if (entry.pane == null) return false;
         int colour = Look.colour != 0 ? Look.colour
@@ -243,14 +251,14 @@ final class Liquid {
     }
 
     /** Draws the view small, off screen, and keeps the part of it that has anything in it. */
-    private static Pane cut(View v, int fullW, int fullH) {
-        int w = Math.max(1, Math.round(fullW * Pane.SCALE)), h = Math.max(1, Math.round(fullH * Pane.SCALE));
+    private static Pane cut(View v, int fullW, int fullH, float scale) {
+        int w = Math.max(1, Math.round(fullW * scale)), h = Math.max(1, Math.round(fullH * scale));
         Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         int[] all = new int[w * h];
         capturing = true;
         try {
             Canvas canvas = new Canvas(picture);
-            canvas.scale(Pane.SCALE, Pane.SCALE);
+            canvas.scale(scale, scale);
             if (v instanceof TextView && ((TextView) v).getLayout() != null) {
                 letters((TextView) v, canvas);
             } else {
@@ -279,7 +287,7 @@ final class Liquid {
         }
         if (right < 0) return null;
         int cw = right - left + 1, ch = bottom - top + 1;
-        if (cw > 100 && ch > 100 && filled > cw * ch * 0.85f) return null;
+        if (cw > 200 * scale && ch > 200 * scale && filled > cw * ch * 0.85f) return null;
         int[] cover = new int[cw * ch];
         for (int y = 0; y < ch; y++) {
             for (int x = 0; x < cw; x++) {
@@ -287,8 +295,8 @@ final class Liquid {
                 cover[y * cw + x] = Math.min(255, (all[(y + top) * w + x + left] >>> 24) * 255 / strongest);
             }
         }
-        return new Pane(cover, cw, ch, Math.round(left / Pane.SCALE), Math.round(top / Pane.SCALE),
-                v.getResources().getDisplayMetrics().density);
+        return new Pane(cover, cw, ch, Math.round(left / scale), Math.round(top / scale),
+                v.getResources().getDisplayMetrics().density, scale);
     }
 
     private static void letters(TextView v, Canvas canvas) {

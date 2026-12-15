@@ -10,6 +10,7 @@ final class Glass {
         final int w, h;
         final int[] cover;       // 0 to 255
         final float[] depth;     // distance in from the outline, in pixels
+        final float[] soft;      // the same, smoothed so the curve has no steps
         final float[] nx, ny;    // the direction out of the glass
         final float bevel;       // how far in the curved edge reaches
 
@@ -26,6 +27,8 @@ final class Glass {
             int radius = Math.max(1, Math.round(bevel * 0.2f));
             blur(smooth, w, h, radius);
             blur(smooth, w, h, radius);
+            soft = new float[w * h];
+            for (int i = 0; i < soft.length; i++) soft[i] = Math.min(depth[i], smooth[i] / 256f + 1);
             nx = new float[w * h];
             ny = new float[w * h];
             for (int y = 0; y < h; y++) {
@@ -60,7 +63,7 @@ final class Glass {
                 int i = y * w + x;
                 int cover = s.cover[i];
                 if (cover == 0) continue;
-                float depth = s.depth[i], nx = s.nx[i], ny = s.ny[i];
+                float depth = s.soft[i], nx = s.nx[i], ny = s.ny[i];
                 float edge = clamp(1 - depth / s.bevel);       // 0 where the glass is flat, 1 on the outline
                 float curve = 1 - (float) Math.sqrt(1 - edge * edge * 0.98f); // a circle's profile
                 // light from the top left, and again where it leaves at the bottom right
@@ -73,7 +76,7 @@ final class Glass {
                 float r, g, b, alpha;
                 if (back != null) {
                     // the curved edge pulls in what lies beyond it, red a little less far than blue
-                    float bend = curve * s.bevel * 2.1f * refraction;
+                    float bend = curve * s.bevel * refraction;
                     float px = x * step + ox, py = y * step + oy, qx = nx * bend * step, qy = ny * bend * step;
                     r = (sample(back, bw, bh, px + qx * 0.97f, py + qy * 0.97f) >> 16) & 255;
                     g = (sample(back, bw, bh, px + qx, py + qy) >> 8) & 255;
@@ -120,7 +123,10 @@ final class Glass {
     /** How far each covered pixel is from the nearest uncovered one (two sweeps, near enough to true). */
     private static float[] distance(int[] cover, int w, int h) {
         float[] d = new float[w * h];
-        for (int i = 0; i < d.length; i++) d[i] = cover[i] >= 128 ? 1e6f : 0;
+        for (int i = 0; i < d.length; i++) {
+            // a partly covered pixel says how far inside the outline its middle is
+            d[i] = cover[i] >= 250 ? 1e6f : Math.max(0, cover[i] / 255f - 0.5f);
+        }
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int i = y * w + x;

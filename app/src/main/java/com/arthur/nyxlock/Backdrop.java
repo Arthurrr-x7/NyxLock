@@ -15,9 +15,9 @@ import java.util.Arrays;
 
 import de.robv.android.xposed.XposedBridge;
 
-/** A half size copy of the lock wallpaper, cut to the screen's shape, for the glass to show. */
+/** A copy of the lock wallpaper, cut to the screen's shape, for the glass to show. */
 final class Backdrop {
-    static final int SHRINK = 2;
+    static final int SHRINK = 1;
     static int width, height, version;
     private static int id = Integer.MIN_VALUE;
     private static long nextCheck;
@@ -75,6 +75,8 @@ final class Backdrop {
 
     /** The wallpaper blurred as much as asked, or null if it cannot be read. */
     static Soft blurred(int amount) {
+        // amount was chosen for a half size wallpaper
+        int radius = amount * 2 / SHRINK;
         if (sharp == null) return null;
         Soft soft = SOFT.get(amount);
         if (soft != null) return soft;
@@ -84,9 +86,9 @@ final class Backdrop {
         Arrays.fill(out, 0xFF000000);
         for (int shift = 0; shift <= 16; shift += 8) {
             for (int i = 0; i < sharp.length; i++) channel[i] = (sharp[i] >> shift) & 255;
-            if (amount > 0) {
-                Glass.blur(channel, w, h, amount);
-                Glass.blur(channel, w, h, amount);
+            if (radius > 0) {
+                Glass.blur(channel, w, h, radius);
+                Glass.blur(channel, w, h, radius);
             }
             for (int i = 0; i < sharp.length; i++) out[i] |= channel[i] << shift;
         }

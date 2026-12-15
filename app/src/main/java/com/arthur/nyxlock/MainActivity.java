@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private Switch fonts, glass;
     private boolean syncing;
+    private final Switch[] widgetSwitches = new Switch[3];
 
     @Override
     protected void onCreate(Bundle state) {
@@ -121,8 +122,27 @@ public class MainActivity extends Activity {
         glassCard.addView(text("Adds a Liquid Glass effect, with its own sliders, to the lock screen editor's Font tab", 13, soft));
 
         LinearLayout widgets = card(list, this.card);
-        widgets.addView(text("Widgets", 17, soft));
-        widgets.addView(text("Not built yet", 13, soft));
+        widgets.addView(text("Widgets", 17, main));
+        widgets.addView(text("Shown under the clock on the lock screen", 13, soft));
+        String[] kinds = {"Battery", "Date", "Next alarm"};
+        for (int i = 0; i < kinds.length; i++) {
+            final int bit = 1 << i;
+            Switch s = new Switch(this);
+            s.setText(kinds[i]);
+            s.setTextColor(main);
+            s.setTextSize(16);
+            s.setThumbTintList(new ColorStateList(states, new int[]{accent, soft}));
+            s.setTrackTintList(new ColorStateList(states, new int[]{hero, soft}));
+            s.setPadding(0, dp(8), 0, 0);
+            s.setChecked((chosenWidgets() & bit) != 0);
+            s.setOnCheckedChangeListener((view, on) -> {
+                if (syncing) return;
+                int now = on ? chosenWidgets() | bit : chosenWidgets() & ~bit;
+                root("settings put secure " + Widgets.KEY + " " + now, "Saved");
+            });
+            widgetSwitches[i] = s;
+            widgets.addView(s);
+        }
 
         LinearLayout restart = card(list, this.card);
         restart.addView(text("Restart System UI", 17, main));
@@ -218,6 +238,10 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    private int chosenWidgets() {
+        return Settings.Secure.getInt(getContentResolver(), Widgets.KEY, 0);
+    }
+
     private boolean isOn(String key) {
         return Settings.Secure.getInt(getContentResolver(), key, 0) != 0;
     }
@@ -258,6 +282,9 @@ public class MainActivity extends Activity {
                 syncing = true;
                 fonts.setChecked(isOn(Layout.FONTS_KEY));
                 glass.setChecked(isOn(Layout.GLASS_KEY));
+                for (int i = 0; i < widgetSwitches.length; i++) {
+                    widgetSwitches[i].setChecked((chosenWidgets() & 1 << i) != 0);
+                }
                 syncing = false;
                 if (done != null) {
                     Toast.makeText(this, worked ? done : "That needs root access", Toast.LENGTH_LONG).show();

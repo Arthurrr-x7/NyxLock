@@ -14,6 +14,7 @@ import de.robv.android.xposed.XposedBridge;
 final class LockScreen {
     private final Layout layout = new Layout();
     private final Shortcuts shortcuts = new Shortcuts();
+    private final Widgets widgets = new Widgets();
     private final Class<?> clockType;
     private ViewGroup container;
     private final java.util.Set<View> watched =
@@ -38,6 +39,7 @@ final class LockScreen {
             layout.apply(digits);
             Liquid.apply(digits);
             shortcuts.apply(container.getRootView());
+            widgets.apply(container, layout, digits);
             String report = digits.size() + " digit views, style " + layout.encode();
             if (!report.equals(lastReport)) {
                 lastReport = report;
@@ -61,6 +63,8 @@ final class LockScreen {
             if (c.isAttachedToWindow() && c.isShown()) {
                 container = c;
                 preDraw.onPreDraw();
+            } else if (container == c) {
+                widgets.hide();
             }
             return true;
         });
@@ -72,6 +76,7 @@ final class LockScreen {
             @Override
             public void onViewDetachedFromWindow(View v) {
                 watched.remove(c);
+                if (container == c) widgets.hide();
                 c.removeOnAttachStateChangeListener(this);
             }
         });
@@ -85,6 +90,11 @@ final class LockScreen {
 
     /** Pushes notifications down when the clock reaches lower. They never move up, the date stays put. */
     int adjustBottom(int bottom) {
+        // notifications start under the widgets
+        return bottom <= 0 ? bottom : Math.max(clockBottom(bottom), widgets.bottom());
+    }
+
+    private int clockBottom(int bottom) {
         try {
             if (!layout.moved() || bottom <= 0 || container == null || layout.shown.isEmpty()
                     || layout.shown.equals(layout.base)) return bottom;
