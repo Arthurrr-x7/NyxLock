@@ -9,18 +9,20 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.util.SparseArray;
+
+import java.util.Arrays;
 
 import de.robv.android.xposed.XposedBridge;
 
 /** A half size copy of the lock wallpaper, cut to the screen's shape, for the glass to show. */
 final class Backdrop {
     static final int SHRINK = 2;
-    static int[] pixels; // null if the wallpaper cannot be read (live wallpapers, or no permission)
     static int width, height, version;
     private static int id = Integer.MIN_VALUE;
     private static long nextCheck;
-    private static int[] sharp;
-    private static int softened = -1;
+    private static int[] sharp; // null if the wallpaper cannot be read (live wallpapers, or no permission)
+    private static final SparseArray<Soft> SOFT = new SparseArray<>();
 
     static void refresh(Context context) {
         long now = SystemClock.uptimeMillis();
@@ -33,8 +35,8 @@ final class Backdrop {
             int current = manager.getWallpaperId(which);
             if (current == id) return;
             id = current;
-            pixels = sharp = null;
-            softened = -1;
+            sharp = null;
+            SOFT.clear();
             version++;
             try (ParcelFileDescriptor file = manager.getWallpaperFile(which)) {
                 if (file == null) {
@@ -71,21 +73,35 @@ final class Backdrop {
         sharp = all;
     }
 
-    /** The wallpaper blurred as much as asked, worked out again only when that changes. */
-    static void soften(int amount) {
-        if (sharp == null || amount == softened) return;
+    /** The wallpaper blurred as much as asked, or null if it cannot be read. */
+    static Soft blurred(int amount) {
+        if (sharp == null) return null;
+        Soft soft = SOFT.get(amount);
+        if (soft != null) return soft;
         int w = width, h = height;
         int[] channel = new int[w * h];
-        int[] blurred = new int[w * h];
+        int[] out = new int[w * h];
+        Arrays.fill(out, 0xFF000000);
         for (int shift = 0; shift <= 16; shift += 8) {
             for (int i = 0; i < sharp.length; i++) channel[i] = (sharp[i] >> shift) & 255;
             if (amount > 0) {
                 Glass.blur(channel, w, h, amount);
                 Glass.blur(channel, w, h, amount);
             }
-            for (int i = 0; i < sharp.length; i++) blurred[i] |= channel[i] << shift;
+            for (int i = 0; i < sharp.length; i++) out[i] |= channel[i] << shift;
         }
-        pixels = blurred;
-        softened = amount;
+        if (SOFT.size() > 2) SOFT.clear(); // a slider being dragged
+        SOFT.put(amount, soft = new Soft(out, Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)));
+        return soft;
+    }
+
+    static final class Soft {
+        final int[] pixels;
+        final Bitmap picture;
+
+        private Soft(int[] pixels, Bitmap picture) {
+            this.pixels = pixels;
+            this.picture = picture;
+        }
     }
 }

@@ -13,14 +13,14 @@ final class Glass {
         final float[] nx, ny;    // the direction out of the glass
         final float bevel;       // how far in the curved edge reaches
 
-        private Shape(int[] cover, int w, int h) {
+        private Shape(int[] cover, int w, int h, float widest) {
             this.w = w;
             this.h = h;
             this.cover = cover;
             depth = distance(cover, w, h);
             float deepest = 0;
             for (float d : depth) deepest = Math.max(deepest, d);
-            bevel = Math.max(3, deepest * 0.75f);
+            bevel = Math.max(3, Math.min(widest, deepest * 0.75f));
             int[] smooth = new int[w * h];
             for (int i = 0; i < smooth.length; i++) smooth[i] = (int) (Math.min(depth[i], bevel) * 256);
             int radius = Math.max(1, Math.round(bevel * 0.2f));
@@ -41,8 +41,8 @@ final class Glass {
         }
     }
 
-    static Shape shape(int[] cover, int w, int h) {
-        return new Shape(cover, w, h);
+    static Shape shape(int[] cover, int w, int h, float widest) {
+        return new Shape(cover, w, h, widest);
     }
 
     /**

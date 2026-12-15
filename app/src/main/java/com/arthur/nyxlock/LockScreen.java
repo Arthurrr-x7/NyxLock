@@ -13,6 +13,7 @@ import de.robv.android.xposed.XposedBridge;
 /** Applies the saved style on the real lock screen. No touch handling here. */
 final class LockScreen {
     private final Layout layout = new Layout();
+    private final Shortcuts shortcuts = new Shortcuts();
     private final Class<?> clockType;
     private ViewGroup container;
     private final java.util.Set<View> watched =
@@ -36,6 +37,7 @@ final class LockScreen {
             List<Layout.Digit> digits = digits();
             layout.apply(digits);
             Liquid.apply(digits);
+            shortcuts.apply(container.getRootView());
             String report = digits.size() + " digit views, style " + layout.encode();
             if (!report.equals(lastReport)) {
                 lastReport = report;

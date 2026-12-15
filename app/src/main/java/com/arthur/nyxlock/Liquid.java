@@ -24,12 +24,9 @@ import de.robv.android.xposed.XposedBridge;
  * Xiaomi's blend effect is kept off these views, or it paints over the glass a few seconds later.
  */
 final class Liquid {
-    private static final class Pane {
+    private static final class Entry {
         String key, outline;
-        Glass.Shape shape; // only the painted part of the view, starting at left, top
-        int left, top;
-        boolean solid;     // a filled rectangle such as a picture: left as it is
-        Bitmap picture;
+        Pane pane; // null while unknown, and for a filled rectangle such as a picture
     }
 
     private static final class Call {
@@ -42,7 +39,7 @@ final class Liquid {
         }
     }
 
-    private static final WeakHashMap<View, Pane> PANES = new WeakHashMap<>();
+    private static final WeakHashMap<View, Entry> PANES = new WeakHashMap<>();
     /** The glass views and the layers around them: Xiaomi's blur calls on these are held back. */
     private static final Set<View> HELD = Collections.newSetFromMap(new WeakHashMap<>());
     /** The blur calls Xiaomi made on each view, to give its effect back when glass is turned off. */
@@ -95,10 +92,10 @@ final class Liquid {
         protected void beforeHookedMethod(MethodHookParam p) {
             View v = (View) p.thisObject;
             if (capturing || Stretch.measuring || Looper.myLooper() != Looper.getMainLooper()) return;
-            Pane pane = PANES.get(v);
-            if (pane == null) return;
+            Entry entry = PANES.get(v);
+            if (entry == null) return;
             try {
-                if (paint(v, pane, (Canvas) p.args[0])) p.setResult(null);
+                if (paint(v, entry, (Canvas) p.args[0])) p.setResult(null);
             } catch (Throwable t) {
                 XposedBridge.log(t); // the view draws itself instead
             }
@@ -145,9 +142,9 @@ final class Liquid {
         for (View date : Layout.dates(digits)) leaves(date, targets);
         Backdrop.refresh(digits.get(0).view.getContext());
         for (View v : targets) {
-            Pane pane = PANES.get(v);
-            if (pane == null) {
-                PANES.put(v, pane = new Pane());
+            Entry entry = PANES.get(v);
+            if (entry == null) {
+                PANES.put(v, entry = new Entry());
                 hookDraw(v.getClass());
                 v.invalidate();
             }
@@ -158,7 +155,7 @@ final class Liquid {
                 if (pieces.contains(step) || !(step.getParent() instanceof View)) break;
                 step = (View) step.getParent();
             }
-            if (!key(v).equals(pane.key)) v.invalidate();
+            if (!key(v).equals(entry.key)) v.invalidate();
         }
     }
 
@@ -227,50 +224,42 @@ final class Liquid {
                 + Backdrop.version + " " + Look.encode();
     }
 
-    private static boolean paint(View v, Pane pane, Canvas canvas) {
+    private static boolean paint(View v, Entry entry, Canvas canvas) {
         int w = v.getWidth(), h = v.getHeight();
         if (w < 1 || h < 1 || w * h > 4000000) return false;
         String outline = outline(v);
-        if (!outline.equals(pane.outline)) {
-            cut(v, pane, w, h);
-            pane.outline = outline;
-            pane.key = null;
+        if (!outline.equals(entry.outline)) {
+            entry.pane = cut(v, w, h);
+            entry.outline = outline;
         }
-        if (pane.solid || pane.shape == null) return false;
-        String key = key(v);
-        if (!key.equals(pane.key)) {
-            Backdrop.soften(Look.blur);
-            float[] at = Stretch.place(v);
-            int colour = Look.colour != 0 ? Look.colour
-                    : v instanceof TextView ? ((TextView) v).getCurrentTextColor() : 0xFFFFFFFF;
-            int[] painted = Glass.paint(pane.shape, colour, Backdrop.pixels, Backdrop.width, Backdrop.height,
-                    (at[0] + pane.left) / Backdrop.SHRINK, (at[1] + pane.top) / Backdrop.SHRINK,
-                    1f / Backdrop.SHRINK, Look.bend / 100f, Look.clear / 100f, Look.tint / 100f);
-            pane.picture = Bitmap.createBitmap(painted, pane.shape.w, pane.shape.h, Bitmap.Config.ARGB_8888);
-            pane.key = key;
+        if (entry.pane == null) return false;
+        int colour = Look.colour != 0 ? Look.colour
+                : v instanceof TextView ? ((TextView) v).getCurrentTextColor() : 0xFFFFFFFF;
+        if (!entry.pane.draw(canvas, Stretch.place(v), colour, Look.blur, Look.bend, Look.clear, Look.tint)) {
+            return false;
         }
-        canvas.drawBitmap(pane.picture, pane.left, pane.top, new Paint(Paint.FILTER_BITMAP_FLAG));
+        entry.key = key(v);
         return true;
     }
 
-    /** Draws the view off screen and keeps the part of it that has anything in it. */
-    private static void cut(View v, Pane pane, int w, int h) {
-        pane.shape = null;
-        pane.solid = false;
+    /** Draws the view small, off screen, and keeps the part of it that has anything in it. */
+    private static Pane cut(View v, int fullW, int fullH) {
+        int w = Math.max(1, Math.round(fullW * Pane.SCALE)), h = Math.max(1, Math.round(fullH * Pane.SCALE));
         Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         int[] all = new int[w * h];
         capturing = true;
         try {
+            Canvas canvas = new Canvas(picture);
+            canvas.scale(Pane.SCALE, Pane.SCALE);
             if (v instanceof TextView && ((TextView) v).getLayout() != null) {
-                letters((TextView) v, new Canvas(picture));
+                letters((TextView) v, canvas);
             } else {
-                v.draw(new Canvas(picture));
+                v.draw(canvas);
             }
             picture.getPixels(all, 0, w, 0, 0, w, h);
         } catch (RuntimeException e) {
             XposedBridge.log("NyxLock: no shape for " + v.getClass().getName() + ": " + e);
-            pane.solid = true;
-            return;
+            return null;
         } finally {
             capturing = false;
             picture.recycle();
@@ -288,12 +277,9 @@ final class Liquid {
                 bottom = y;
             }
         }
-        if (right < 0) return;
+        if (right < 0) return null;
         int cw = right - left + 1, ch = bottom - top + 1;
-        if (cw > 200 && ch > 200 && filled > cw * ch * 0.85f) {
-            pane.solid = true;
-            return;
-        }
+        if (cw > 100 && ch > 100 && filled > cw * ch * 0.85f) return null;
         int[] cover = new int[cw * ch];
         for (int y = 0; y < ch; y++) {
             for (int x = 0; x < cw; x++) {
@@ -301,9 +287,8 @@ final class Liquid {
                 cover[y * cw + x] = Math.min(255, (all[(y + top) * w + x + left] >>> 24) * 255 / strongest);
             }
         }
-        pane.left = left;
-        pane.top = top;
-        pane.shape = Glass.shape(cover, cw, ch);
+        return new Pane(cover, cw, ch, Math.round(left / Pane.SCALE), Math.round(top / Pane.SCALE),
+                v.getResources().getDisplayMetrics().density);
     }
 
     private static void letters(TextView v, Canvas canvas) {
