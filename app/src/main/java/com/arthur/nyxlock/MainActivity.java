@@ -125,8 +125,8 @@ public class MainActivity extends Activity {
         LinearLayout widgets = card(list, this.card);
         widgets.addView(text("Widgets", 17, main));
         widgets.addView(text("Also editable from the Widgets button in the lock screen editor. Anyone who sees the lock screen can read them.", 13, soft));
-        button(widgets, "Add or remove widgets", this::pick);
-        button(widgets, "Move and resize", () -> {
+        button(widgets, "Add widget", this::pick);
+        button(widgets, "Move, resize or remove", () -> {
             List<Items.Item> items = items();
             if (items.isEmpty()) {
                 Toast.makeText(this, "Add a widget first", Toast.LENGTH_SHORT).show();
@@ -244,7 +244,13 @@ public class MainActivity extends Activity {
     }
 
     private void pick() {
-        Catalog.choose(this, 0, items(), this::saveItems);
+        List<Items.Item> now = items();
+        WidgetSheet.show(this, now, item -> {
+            android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+            Items.placeFree(now, item, screen.widthPixels / screen.density, screen.heightPixels / screen.density);
+            now.add(item);
+            saveItems(now);
+        });
     }
 
     private void saveItems(List<Items.Item> items) {

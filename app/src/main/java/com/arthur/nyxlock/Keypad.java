@@ -21,15 +21,19 @@ final class Keypad {
     private final WeakHashMap<View, Drawable> set = new WeakHashMap<>();
     private long nextScan;
     private int lastCount = -1;
+    private float radius;
     private boolean wasLiquid;
     boolean showing;
 
     void apply(View root) {
         long now = SystemClock.uptimeMillis();
+        boolean scanned = false;
         if (now >= nextScan) {
             nextScan = now + 300;
+            scanned = true;
             keys.clear();
             scan(root, keys);
+            dropInner(keys);
             if (keys.size() < 9) keys.clear(); // a lone number somewhere is not a keypad
             if (keys.size() != lastCount) {
                 lastCount = keys.size();
@@ -41,7 +45,9 @@ final class Keypad {
         if (!showing) return;
         boolean liquid = Liquid.on();
         float density = root.getResources().getDisplayMetrics().density;
-        float radius = radius(density);
+        // measured again every scan, but not while the pad is still scaling in: that is what left
+        // the circles small, with the letters under the numbers sticking out of them
+        if (scanned && (radius <= 0 || settled(root))) radius = radius(density);
         for (View key : keys) {
             Drawable ours = set.get(key);
             if (ours == null || key.getBackground() != ours) {
@@ -53,9 +59,39 @@ final class Keypad {
                     ((ViewGroup) p.getParent()).setClipChildren(false);
                 }
             }
+            ((KeyCircle) ours).setRadius(radius);
             if (liquid != wasLiquid) key.invalidate();
         }
         wasLiquid = liquid;
+    }
+
+    /** True when no key, nor anything holding it, is scaled, so positions on screen are the real ones. */
+    private boolean settled(View root) {
+        for (View key : keys) {
+            for (View v = key; ; v = (View) v.getParent()) {
+                if (Math.abs(v.getScaleX() - 1) > 0.02f || Math.abs(v.getScaleY() - 1) > 0.02f) return false;
+                if (v == root || !(v.getParent() instanceof View)) break;
+            }
+        }
+        return true;
+    }
+
+    /** A number and the key around it can both be found; only the key should get a circle. */
+    private static void dropInner(List<View> found) {
+        for (int i = found.size() - 1; i >= 0; i--) {
+            View one = found.get(i);
+            for (View other : found) {
+                if (other == one) continue;
+                boolean inside = false;
+                for (Object p = one.getParent(); p instanceof View && !inside; p = ((View) p).getParent()) {
+                    inside = p == other;
+                }
+                if (inside) {
+                    found.remove(i);
+                    break;
+                }
+            }
+        }
     }
 
     /** As big as fits without two circles touching. */
@@ -73,7 +109,7 @@ final class Keypad {
                 if (apart > 20 * density) nearest = Math.min(nearest, apart);
             }
         }
-        return nearest * 0.43f;
+        return nearest * 0.42f;
     }
 
     private static boolean visible(View v) {

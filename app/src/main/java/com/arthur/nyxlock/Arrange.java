@@ -59,12 +59,7 @@ final class Arrange {
 
         LinearLayout bar = new LinearLayout(activity);
         bar.addView(pill("Cancel", 0xCC333333, dialog::dismiss));
-        bar.addView(pill("Add", 0xCC333333, () -> Catalog.choose(activity,
-                android.R.style.Theme_DeviceDefault_Dialog_Alert, items, next -> {
-                    items.clear();
-                    items.addAll(next);
-                    rebuild();
-                })));
+        bar.addView(pill("Add", 0xCC333333, this::openSheet));
         bar.addView(pill("Save", 0xFF3482FF, () -> {
             save.accept(items);
             dialog.dismiss();
@@ -79,6 +74,15 @@ final class Arrange {
         dialog.getWindow().setAttributes(window);
         dialog.show();
         board.post(this::rebuild); // the board has a size by then
+    }
+
+    /** The ColorOS style Add widget sheet; what is picked lands in the first free place below the clock. */
+    private void openSheet() {
+        WidgetSheet.show(activity, items, item -> {
+            Items.placeFree(items, item, board.getWidth() / d, board.getHeight() / d);
+            items.add(item);
+            rebuild();
+        });
     }
 
     private TextView text(String s, int size, int colour) {
@@ -106,6 +110,21 @@ final class Arrange {
     private void rebuild() {
         layer.removeAllViews();
         boxes.clear();
+        if (items.isEmpty()) {
+            // the empty widget area under the clock: tap it to add the first one
+            TextView empty = text("+  Widget", 15, 0xDDFFFFFF);
+            empty.setGravity(Gravity.CENTER);
+            GradientDrawable outline = new GradientDrawable();
+            outline.setColor(0x1FFFFFFF);
+            outline.setCornerRadius(22 * d);
+            outline.setStroke((int) (1.5f * d), 0x80FFFFFF, 6 * d, 4 * d);
+            empty.setBackground(outline);
+            empty.setOnClickListener(v -> openSheet());
+            FrameLayout.LayoutParams at = new FrameLayout.LayoutParams((int) (230 * d), (int) (96 * d),
+                    Gravity.CENTER_HORIZONTAL);
+            at.topMargin = (int) (board.getHeight() * 0.55f);
+            layer.addView(empty, at);
+        }
         for (Items.Item item : items) {
             FrameLayout box = new FrameLayout(activity);
             box.setBackground(frame(false));
@@ -119,17 +138,21 @@ final class Arrange {
             name.setShadowLayer(4 * d, 0, d, 0xCC000000);
             name.setGravity(Gravity.CENTER);
             box.addView(name, new FrameLayout.LayoutParams(-1, -1));
-            TextView cross = text("\u2715", 14, 0xFFFFFFFF);
-            cross.setGravity(Gravity.CENTER);
+            // a minus badge in the corner, as ColorOS shows on a widget being edited
+            TextView minus = text("\u2212", 18, 0xFFFFFFFF);
+            minus.setGravity(Gravity.CENTER);
             GradientDrawable dot = new GradientDrawable();
             dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(0xCC000000);
-            cross.setBackground(dot);
-            cross.setOnClickListener(v -> {
+            dot.setColor(0xE6555558);
+            dot.setStroke((int) (1.5f * d), 0x66FFFFFF);
+            minus.setBackground(dot);
+            minus.setOnClickListener(v -> {
                 items.remove(item);
                 rebuild();
             });
-            box.addView(cross, new FrameLayout.LayoutParams((int) (26 * d), (int) (26 * d)));
+            FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams((int) (26 * d), (int) (26 * d));
+            badge.leftMargin = badge.topMargin = (int) (4 * d);
+            box.addView(minus, badge);
             drag(box, item);
             boxes.add(box);
             layer.addView(box, new FrameLayout.LayoutParams((int) (item.w * d), (int) (item.h * d)));

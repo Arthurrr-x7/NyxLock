@@ -12,7 +12,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.io.File;
@@ -59,12 +58,10 @@ final class FontSection {
         wide.setOrientation(LinearLayout.VERTICAL);
         wide.setVisibility(editor.layout.resizable ? View.VISIBLE : View.GONE);
         wide.addView(label(context, "Width"));
-        SeekBar width = new SeekBar(context);
-        width.setMax(160); // 40% to 200%
-        width.setProgress(Math.round(editor.layout.sx * 100) - 40);
-        width.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        // 40% to 200%
+        Slider width = new Slider(context, 160, Math.round(editor.layout.sx * 100) - 40, new Slider.Listener() {
             @Override
-            public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+            public void onChange(int value, boolean fromUser) {
                 if (!fromUser) return;
                 editor.adopt();
                 editor.layout.sx = (value + 40) / 100f;
@@ -72,14 +69,9 @@ final class FontSection {
             }
 
             @Override
-            public void onStartTrackingTouch(SeekBar bar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar bar) {
+            public void onDone() {
             }
         });
-        Slider.style(width);
         wide.addView(width, new LinearLayout.LayoutParams(-1, (int) (40 * d)));
         section.addView(wide);
         column.addView(section, 0, new LinearLayout.LayoutParams(-1, -2));

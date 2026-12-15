@@ -9,7 +9,6 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -93,29 +92,16 @@ final class GlassSection {
                                IntConsumer set) {
         Context context = into.getContext();
         into.addView(label(context, name));
-        SeekBar bar = new SeekBar(context);
-        bar.setMax(max);
-        bar.setProgress(now);
-        Slider.style(bar);
-        // the sheet must not take a sideways drag for its own
-        bar.setOnTouchListener((v, e) -> {
-            v.getParent().requestDisallowInterceptTouchEvent(true);
-            return false;
-        });
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        Slider bar = new Slider(context, max, now, new Slider.Listener() {
             @Override
-            public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
+            public void onChange(int value, boolean fromUser) {
                 if (!fromUser) return;
                 set.accept(value);
                 editor.changed(); // redraws; the look itself is saved when the finger lifts
             }
 
             @Override
-            public void onStartTrackingTouch(SeekBar b) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar b) {
+            public void onDone() {
                 Look.save(context);
             }
         });

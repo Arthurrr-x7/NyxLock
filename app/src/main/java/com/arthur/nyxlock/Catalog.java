@@ -1,6 +1,5 @@
 package com.arthur.nyxlock;
 
-import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.ComponentName;
@@ -8,15 +7,27 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
-import android.util.DisplayMetrics;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.function.Consumer;
+import java.util.Map;
 
 /** Every widget there is to choose from: ours, then each installed app's. */
 final class Catalog {
-    private static final String[] OURS = {"battery", "date", "alarm"};
+    static final String[] OURS = {"battery", "date", "alarm"};
+
+    /** One app and the widgets it offers, as a row in the Add widget sheet. */
+    static final class Group {
+        final String label;
+        final Drawable icon;
+        final List<String> keys = new ArrayList<>();
+
+        Group(String label, Drawable icon) {
+            this.label = label;
+            this.icon = icon;
+        }
+    }
 
     static AppWidgetProviderInfo info(Context c, String key) {
         if (!key.startsWith(Items.APP)) return null;
@@ -35,6 +46,13 @@ final class Catalog {
         return info == null ? key : name(c, info);
     }
 
+    /** Just the widget's own title, as shown under its picture in the sheet. */
+    static String shortName(Context c, String key) {
+        if (!key.startsWith(Items.APP)) return name(c, key);
+        AppWidgetProviderInfo info = info(c, key);
+        return info == null ? key : info.loadLabel(c.getPackageManager());
+    }
+
     /** The widget's own preview picture, or its app's icon. Null for ours. */
     static Drawable picture(Context c, String key) {
         AppWidgetProviderInfo info = info(c, key);
@@ -45,6 +63,32 @@ final class Catalog {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** Installed apps that offer widgets, in alphabetical order, each with its widgets in order too. */
+    static List<Group> groups(Context c) {
+        PackageManager packages = c.getPackageManager();
+        Map<String, Group> byApp = new LinkedHashMap<>();
+        List<AppWidgetProviderInfo> providers =
+                new ArrayList<>(AppWidgetManager.getInstance(c).getInstalledProviders());
+        providers.sort((a, b) -> a.loadLabel(packages).compareToIgnoreCase(b.loadLabel(packages)));
+        for (AppWidgetProviderInfo info : providers) {
+            String app = info.provider.getPackageName();
+            Group group = byApp.get(app);
+            if (group == null) {
+                try {
+                    group = new Group(String.valueOf(packages.getApplicationLabel(
+                            packages.getApplicationInfo(app, 0))), packages.getApplicationIcon(app));
+                } catch (PackageManager.NameNotFoundException e) {
+                    continue;
+                }
+                byApp.put(app, group);
+            }
+            group.keys.add(Items.APP + info.provider.flattenToString());
+        }
+        List<Group> out = new ArrayList<>(byApp.values());
+        out.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
+        return out;
     }
 
     private static String name(Context c, AppWidgetProviderInfo info) {
@@ -59,7 +103,8 @@ final class Catalog {
         }
     }
 
-    private static Items.Item create(Context c, String key) {
+    /** A new widget at the size it asks for; the caller finds it a place. */
+    static Items.Item create(Context c, String key) {
         AppWidgetProviderInfo info = info(c, key);
         if (info == null) return new Items.Item(key, 100, 62);
         float d = c.getResources().getDisplayMetrics().density;
@@ -70,48 +115,5 @@ final class Catalog {
             h = Math.max(h, info.targetCellHeight * 80);
         }
         return new Items.Item(key, Math.max(110, Math.min(360, w)), Math.max(60, Math.min(400, h)));
-    }
-
-    /** A tick list; hands back the new set, keeping the places of those already there. */
-    static void choose(Context c, int theme, List<Items.Item> items, Consumer<List<Items.Item>> done) {
-        List<String> keys = new ArrayList<>(), names = new ArrayList<>();
-        for (String key : OURS) {
-            keys.add(key);
-            names.add(name(c, key));
-        }
-        List<AppWidgetProviderInfo> providers =
-                new ArrayList<>(AppWidgetManager.getInstance(c).getInstalledProviders());
-        providers.sort((a, b) -> name(c, a).compareToIgnoreCase(name(c, b)));
-        for (AppWidgetProviderInfo info : providers) {
-            keys.add(Items.APP + info.provider.flattenToString());
-            names.add(name(c, info));
-        }
-        boolean[] on = new boolean[keys.size()];
-        for (Items.Item item : items) {
-            int at = keys.indexOf(item.key);
-            if (at >= 0) on[at] = true;
-        }
-        new AlertDialog.Builder(c, theme)
-                .setTitle("Lock screen widgets")
-                .setMultiChoiceItems(names.toArray(new CharSequence[0]), on, (dialog, which, checked) -> on[which] = checked)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Done", (dialog, which) -> {
-                    DisplayMetrics screen = c.getResources().getDisplayMetrics();
-                    List<Items.Item> next = new ArrayList<>(), fresh = new ArrayList<>();
-                    for (int i = 0; i < keys.size(); i++) {
-                        if (!on[i]) continue;
-                        Items.Item item = null;
-                        for (Items.Item old : items) if (old.key.equals(keys.get(i))) item = old;
-                        if (item == null) fresh.add(create(c, keys.get(i)));
-                        else next.add(item);
-                    }
-                    for (Items.Item item : fresh) {
-                        Items.placeFree(next, item, screen.widthPixels / screen.density,
-                                screen.heightPixels / screen.density);
-                        next.add(item);
-                    }
-                    done.accept(next);
-                })
-                .show();
     }
 }
