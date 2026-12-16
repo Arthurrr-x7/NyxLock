@@ -5,6 +5,8 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -20,8 +22,6 @@ import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.util.ArrayList;
-import java.util.List;
 
 /** Home and Info pages with a floating bar. Settings are written with root, so both hooked apps see them. */
 public class MainActivity extends Activity {
@@ -97,10 +97,8 @@ public class MainActivity extends Activity {
         fonts = new Switch(this);
         fonts.setText("Custom fonts");
         fonts.setTextColor(main);
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        fonts.setThumbTintList(new ColorStateList(states, new int[]{accent, soft}));
-        fonts.setTrackTintList(new ColorStateList(states, new int[]{hero, soft}));
         fonts.setTextSize(17);
+        style(fonts);
         fonts.setChecked(isOn(Layout.FONTS_KEY));
         fonts.setOnCheckedChangeListener((view, on) -> {
             if (!syncing) root("settings put secure " + Layout.FONTS_KEY + (on ? " 1" : " 0"), "Saved. Restart to apply.");
@@ -112,28 +110,14 @@ public class MainActivity extends Activity {
         glass = new Switch(this);
         glass.setText("Liquid Glass");
         glass.setTextColor(main);
-        glass.setThumbTintList(new ColorStateList(states, new int[]{accent, soft}));
-        glass.setTrackTintList(new ColorStateList(states, new int[]{hero, soft}));
         glass.setTextSize(17);
+        style(glass);
         glass.setChecked(isOn(Layout.GLASS_KEY));
         glass.setOnCheckedChangeListener((view, on) -> {
             if (!syncing) root("settings put secure " + Layout.GLASS_KEY + (on ? " 1" : " 0"), "Saved. Restart to apply.");
         });
         glassCard.addView(glass);
         glassCard.addView(text("Adds a Liquid Glass effect, with its own sliders, to the lock screen editor's Font tab", 13, soft));
-
-        LinearLayout widgets = card(list, this.card);
-        widgets.addView(text("Widgets", 17, main));
-        widgets.addView(text("Also editable from the Widgets button in the lock screen editor. Anyone who sees the lock screen can read them.", 13, soft));
-        button(widgets, "Add widget", this::pick);
-        button(widgets, "Move, resize or remove", () -> {
-            List<Items.Item> items = items();
-            if (items.isEmpty()) {
-                Toast.makeText(this, "Add a widget first", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            Arrange.show(this, items, this::saveItems);
-        });
 
         LinearLayout restart = card(list, this.card);
         restart.addView(text("Restart System UI", 17, main));
@@ -229,34 +213,27 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private void button(LinearLayout card, String label, Runnable action) {
-        TextView b = text(label, 15, onAccent);
-        b.setGravity(Gravity.CENTER);
-        b.setBackground(round(accent, 22));
-        b.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
-        lp.topMargin = dp(10);
-        card.addView(b, lp);
+    /** An iOS-like toggle: a green pill with a large white knob. */
+    private void style(Switch s) {
+        StateListDrawable track = new StateListDrawable();
+        track.addState(new int[]{android.R.attr.state_checked}, pill(0xFF34C759));
+        track.addState(new int[]{}, pill(dark ? 0xFF48484A : 0xFFD1D1D6));
+        track.setEnterFadeDuration(150);
+        track.setExitFadeDuration(150);
+        GradientDrawable knob = round(0xFFFFFFFF, 14);
+        knob.setSize(dp(27), dp(27));
+        s.setTrackDrawable(track);
+        s.setThumbDrawable(new InsetDrawable(knob, dp(2)));
+        s.setSwitchMinWidth(dp(52));
+        s.setThumbTextPadding(0);
+        s.setShowText(false);
+        s.setBackground(null);
     }
 
-    private List<Items.Item> items() {
-        return Items.decode(Settings.Secure.getString(getContentResolver(), Widgets.KEY));
-    }
-
-    private void pick() {
-        List<Items.Item> now = items();
-        WidgetSheet.show(this, now, item -> {
-            android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
-            Items.placeFree(now, item, screen.widthPixels / screen.density, screen.heightPixels / screen.density);
-            now.add(item);
-            saveItems(now);
-        });
-    }
-
-    private void saveItems(List<Items.Item> items) {
-        // System UI may only show other apps' widgets once it has been allowed to
-        root("cmd appwidget grantbind --package com.android.systemui --user 0; settings put secure "
-                + Widgets.KEY + " '" + Items.encode(items).replace("'", "") + "'", "Saved");
+    private GradientDrawable pill(int colour) {
+        GradientDrawable g = round(colour, 16);
+        g.setSize(dp(52), dp(31));
+        return g;
     }
 
     private boolean isOn(String key) {
