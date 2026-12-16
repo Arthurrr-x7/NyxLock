@@ -48,17 +48,15 @@ final class Keypad {
         showing = !keys.isEmpty() && visible(keys.get(0));
         if (!showing || !look.on) {
             restore();
-            if (!showing) return;
+            return; // switched off, the keys stay as Xiaomi made them
         }
         boolean liquid = Liquid.on();
         float density = root.getResources().getDisplayMetrics().density;
         // measured again every scan, but not while the pad is still scaling in: that is what left
         // the circles small, with the letters under the numbers sticking out of them
         if (scanned && (radius <= 0 || settled(root))) radius = radius(density);
-        if (look.on) {
-            dim(root);
-            spread(root);
-        }
+        dim(root);
+        spread(root);
         for (View key : keys) {
             Drawable ours = set.get(key);
             if (ours == null || key.getBackground() != ours) {
