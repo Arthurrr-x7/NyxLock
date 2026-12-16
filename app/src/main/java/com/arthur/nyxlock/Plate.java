@@ -46,7 +46,7 @@ final class Plate extends Drawable {
         canvas.translate(left, top);
         if (widget ? !Widgets.blend : Liquid.on()) {
             if (pane == null) pane = shape(w, h, radius, density);
-            pane.draw(canvas, corner, 0xFFFFFFFF, blur, 100, 90, 0);
+            pane.draw(canvas, corner, 0xFFFFFFFF, blur, widget ? 20 : 100, 90, 0); // widgets barely bend
         } else {
             frosted(canvas, corner, w, h, radius);
         }

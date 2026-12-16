@@ -7,11 +7,9 @@ import android.provider.Settings;
 final class PinLook {
     static final String KEY = "nyxlock_pin";
     boolean on;
-    int blur = 6;    // 0 to 20
-    int bend = 100;  // 0 to 200
-    int clear = 85;  // 0 to 100
-    int tint = 8;    // white in the glass, 0 to 100
-    int dim = 35;    // how dark the screen behind goes, 0 to 80
+    int frost = 14; // white in the key at rest, percent
+    int rim = 50;   // the edge light at its brightest, percent
+    int dim = 35;   // how dark the screen behind goes, 0 to 80
 
     static PinLook read(Context c) {
         PinLook l = new PinLook();
@@ -20,11 +18,11 @@ final class PinLook {
         try {
             String[] p = s.split(",");
             l.on = p[0].equals("1");
-            l.blur = Integer.parseInt(p[1]);
-            l.bend = Integer.parseInt(p[2]);
-            l.clear = Integer.parseInt(p[3]);
-            l.tint = Integer.parseInt(p[4]);
-            l.dim = Integer.parseInt(p[5]);
+            if (p.length == 4) { // 7.6 saved six values, of which only the switch still applies
+                l.frost = Integer.parseInt(p[1]);
+                l.rim = Integer.parseInt(p[2]);
+                l.dim = Integer.parseInt(p[3]);
+            }
         } catch (RuntimeException ignored) {
             // a damaged value: the usual look
         }
@@ -32,19 +30,6 @@ final class PinLook {
     }
 
     String encode() {
-        return (on ? 1 : 0) + "," + blur + "," + bend + "," + clear + "," + tint + "," + dim;
-    }
-
-    /** A filled circle as glass coverage, size pixels across. */
-    static int[] circle(int size) {
-        int[] cover = new int[size * size];
-        float r = size / 2f;
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                float inside = r - (float) Math.hypot(x + 0.5f - r, y + 0.5f - r);
-                cover[y * size + x] = (int) (Math.max(0, Math.min(1, inside + 0.5f)) * 255);
-            }
-        }
-        return cover;
+        return (on ? 1 : 0) + "," + frost + "," + rim + "," + dim;
     }
 }

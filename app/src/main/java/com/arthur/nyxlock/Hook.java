@@ -66,7 +66,10 @@ public class Hook implements IXposedHookLoadPackage {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     Editor editor = Editor.current();
-                    if (editor != null) editor.post(editor::commit);
+                    if (editor != null) {
+                        editor.post(editor::commit);
+                        editor.post(() -> EditorWidgets.commit(editor.getContext()));
+                    }
                 }
             });
         } catch (Throwable t) {
@@ -112,6 +115,7 @@ public class Hook implements IXposedHookLoadPackage {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     try {
+                        EditorWidgets.touched((Activity) p.thisObject, (MotionEvent) p.args[0]);
                         Editor editor = Editor.of((Activity) p.thisObject);
                         if (editor != null && editor.onActivityTouch((MotionEvent) p.args[0])) p.setResult(true);
                     } catch (Throwable t) {

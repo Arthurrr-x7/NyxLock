@@ -27,6 +27,7 @@ final class Keypad {
     private PinLook look = new PinLook();
     private final WeakHashMap<View, Drawable> stock = new WeakHashMap<>(); // to give back when off
     private View dim;
+    private final WeakHashMap<View, Object[]> layers = new WeakHashMap<>();
 
     void apply(View root) {
         long now = SystemClock.uptimeMillis();
@@ -62,7 +63,14 @@ final class Keypad {
             if (ours == null || key.getBackground() != ours) {
                 // the key's own background goes: theirs was a solid circle that turned ours white
                 if (!stock.containsKey(key)) stock.put(key, key.getBackground());
-                ours = new KeyCircle(key, radius, density);
+                // Xiaomi's ripple and shadow go too
+                if (!layers.containsKey(key)) {
+                    layers.put(key, new Object[]{key.getForeground(), key.getElevation(), key.getStateListAnimator()});
+                }
+                key.setForeground(null);
+                key.setStateListAnimator(null);
+                key.setElevation(0);
+                ours = new KeyCircle(radius, density);
                 key.setBackground(ours);
                 set.put(key, ours);
                 for (View p = key; p != root && p.getParent() instanceof ViewGroup; p = (View) p.getParent()) {
@@ -138,6 +146,12 @@ final class Keypad {
             e.getKey().setTranslationY(0);
             e.getKey().setBackground(e.getValue());
         }
+        for (java.util.Map.Entry<View, Object[]> e : layers.entrySet()) {
+            e.getKey().setForeground((Drawable) e.getValue()[0]);
+            e.getKey().setElevation((Float) e.getValue()[1]);
+            e.getKey().setStateListAnimator((android.animation.StateListAnimator) e.getValue()[2]);
+        }
+        layers.clear();
         stock.clear();
         set.clear();
     }

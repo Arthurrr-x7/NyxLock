@@ -86,9 +86,10 @@ final class PinPreview extends View {
         out.setPixels(blurred(sharp, w, h, Math.max(2, Math.round(w * 0.03f))), 0, w, 0, 0, w, h);
         canvas.drawColor((look.dim * 255 / 100) << 24);
 
-        int[] glass = blurred(sharp, w, h, Math.round(look.blur * 2 * small));
         int size = Math.round(w * 0.2f);
-        Glass.Shape shape = Glass.shape(PinLook.circle(size), size, size, size * 0.14f);
+        float density = getResources().getDisplayMetrics().density;
+        KeyCircle circle = new KeyCircle(size / 2f, density);
+        circle.setLook(look);
         Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
         text.setColor(0xFFFFFFFF);
         text.setTextAlign(Paint.Align.CENTER);
@@ -103,10 +104,9 @@ final class PinPreview extends View {
         for (int i = 0; i < 10; i++) {
             float x = w * (i == 9 ? 0.5f : 0.245f + 0.255f * (i % 3));
             float y = h * 0.36f + w * 0.245f * (i == 9 ? 3 : i / 3);
-            float left = x - size / 2f, top = y - size / 2f;
-            int[] painted = Glass.paint(shape, 0xFFFFFFFF, glass, w, h, left, top, 1, 1,
-                    look.bend / 100f, look.clear / 100f, look.tint / 100f);
-            canvas.drawBitmap(Bitmap.createBitmap(painted, size, size, Bitmap.Config.ARGB_8888), left, top, null);
+            int left = Math.round(x - size / 2f), top = Math.round(y - size / 2f);
+            circle.setBounds(left, top, left + size, top + size);
+            circle.draw(canvas);
             text.setTypeface(Typeface.DEFAULT);
             text.setTextSize(size * 0.44f);
             canvas.drawText(String.valueOf((i + 1) % 10), x, y + (i == 0 || i == 9 ? size * 0.15f : size * 0.06f), text);

@@ -267,10 +267,8 @@ public class MainActivity extends Activity {
         pp.gravity = Gravity.CENTER_HORIZONTAL;
         pp.topMargin = pp.bottomMargin = dp(12);
         box.addView(preview, pp);
-        slider(box, "Blur", 20, look.blur, v -> look.blur = v, look);
-        slider(box, "Refraction", 200, look.bend, v -> look.bend = v, look);
-        slider(box, "Transparency", 100, look.clear, v -> look.clear = v, look);
-        slider(box, "Tint", 100, look.tint, v -> look.tint = v, look);
+        slider(box, "Frost", 40, look.frost, v -> look.frost = v, look);
+        slider(box, "Edge light", 100, look.rim, v -> look.rim = v, look);
         slider(box, "Background dim", 80, look.dim, v -> look.dim = v, look);
         TextView choose = text("Choose preview picture", 15, onAccent);
         choose.setGravity(Gravity.CENTER);
