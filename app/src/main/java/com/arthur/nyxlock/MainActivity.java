@@ -1,6 +1,7 @@
 package com.arthur.nyxlock;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -16,11 +17,16 @@ import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.InputStreamReader;
 
 /** Home and Info pages with a floating bar. Settings are written with root, so both hooked apps see them. */
@@ -118,6 +124,8 @@ public class MainActivity extends Activity {
         });
         glassCard.addView(glass);
         glassCard.addView(text("Adds a Liquid Glass effect, with its own sliders, to the lock screen editor's Font tab", 13, soft));
+
+        pinCard(list);
 
         LinearLayout restart = card(list, this.card);
         restart.addView(text("Restart System UI", 17, main));
@@ -234,6 +242,89 @@ public class MainActivity extends Activity {
         GradientDrawable g = round(colour, 16);
         g.setSize(dp(52), dp(31));
         return g;
+    }
+
+    private static final int PICK = 7;
+    private PinPreview preview;
+
+    private void pinCard(LinearLayout list) {
+        final PinLook look = PinLook.read(this);
+        LinearLayout box = card(list, card);
+        Switch on = new Switch(this);
+        on.setText("Glass PIN screen");
+        on.setTextColor(main);
+        on.setTextSize(17);
+        style(on);
+        on.setChecked(look.on);
+        on.setOnCheckedChangeListener((view, checked) -> {
+            look.on = checked;
+            savePin(look);
+        });
+        box.addView(on);
+        box.addView(text("Round glass keys on the PIN screen. Adjust them on the preview.", 13, soft));
+        preview = new PinPreview(this, look);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
+        pp.gravity = Gravity.CENTER_HORIZONTAL;
+        pp.topMargin = pp.bottomMargin = dp(12);
+        box.addView(preview, pp);
+        slider(box, "Blur", 20, look.blur, v -> look.blur = v, look);
+        slider(box, "Refraction", 200, look.bend, v -> look.bend = v, look);
+        slider(box, "Transparency", 100, look.clear, v -> look.clear = v, look);
+        slider(box, "Tint", 100, look.tint, v -> look.tint = v, look);
+        slider(box, "Background dim", 80, look.dim, v -> look.dim = v, look);
+        TextView choose = text("Choose preview picture", 15, onAccent);
+        choose.setGravity(Gravity.CENTER);
+        choose.setBackground(round(accent, 22));
+        choose.setOnClickListener(v -> startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PICK));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(44));
+        lp.topMargin = dp(10);
+        box.addView(choose, lp);
+    }
+
+    private void slider(LinearLayout box, String name, int max, int now, java.util.function.IntConsumer set, PinLook look) {
+        box.addView(text(name, 14, main));
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max);
+        bar.setProgress(now);
+        bar.setProgressTintList(ColorStateList.valueOf(accent));
+        bar.setThumbTintList(ColorStateList.valueOf(accent));
+        bar.setPadding(dp(12), dp(10), dp(12), dp(14));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int value, boolean user) {
+                if (!user) return;
+                set.accept(value);
+                preview.redraw();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                savePin(look);
+            }
+        });
+        box.addView(bar);
+    }
+
+    private void savePin(PinLook look) {
+        root("settings put secure " + PinLook.KEY + " " + look.encode(), null);
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK || result != RESULT_OK || data == null) return;
+        try (InputStream in = getContentResolver().openInputStream(data.getData());
+             OutputStream out = new FileOutputStream(new File(getFilesDir(), PinPreview.FILE))) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+            preview.redraw();
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open that picture", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private boolean isOn(String key) {

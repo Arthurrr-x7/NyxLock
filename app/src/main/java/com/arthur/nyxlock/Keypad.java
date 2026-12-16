@@ -24,6 +24,9 @@ final class Keypad {
     private float radius;
     private boolean wasLiquid;
     boolean showing;
+    private PinLook look = new PinLook();
+    private final WeakHashMap<View, Drawable> stock = new WeakHashMap<>(); // to give back when off
+    private View dim;
 
     void apply(View root) {
         long now = SystemClock.uptimeMillis();
@@ -31,6 +34,7 @@ final class Keypad {
         if (now >= nextScan) {
             nextScan = now + 300;
             scanned = true;
+            look = PinLook.read(root.getContext());
             keys.clear();
             scan(root, keys);
             dropInner(keys);
@@ -42,17 +46,25 @@ final class Keypad {
             }
         }
         showing = !keys.isEmpty() && visible(keys.get(0));
-        if (!showing) return;
+        if (!showing || !look.on) {
+            restore();
+            if (!showing) return;
+        }
         boolean liquid = Liquid.on();
         float density = root.getResources().getDisplayMetrics().density;
         // measured again every scan, but not while the pad is still scaling in: that is what left
         // the circles small, with the letters under the numbers sticking out of them
         if (scanned && (radius <= 0 || settled(root))) radius = radius(density);
+        if (look.on) {
+            dim(root);
+            spread(root);
+        }
         for (View key : keys) {
             Drawable ours = set.get(key);
             if (ours == null || key.getBackground() != ours) {
                 // the key's own background goes: theirs was a solid circle that turned ours white
-                ours = new KeyCircle(radius, density);
+                if (!stock.containsKey(key)) stock.put(key, key.getBackground());
+                ours = new KeyCircle(key, radius, density);
                 key.setBackground(ours);
                 set.put(key, ours);
                 for (View p = key; p != root && p.getParent() instanceof ViewGroup; p = (View) p.getParent()) {
@@ -60,9 +72,76 @@ final class Keypad {
                 }
             }
             ((KeyCircle) ours).setRadius(radius);
+            ((KeyCircle) ours).setLook(look);
             if (liquid != wasLiquid) key.invalidate();
         }
         wasLiquid = liquid;
+    }
+
+    /**
+     * Gives the rows room, as on the iPhone. A key only moves if it stays inside everything holding it,
+     * because a key outside its parent cannot be touched.
+     */
+    private void spread(View root) {
+        if (keys.size() < 10 || !settled(root)) return;
+        float width = root.getResources().getDisplayMetrics().widthPixels;
+        float[] tops = new float[keys.size()];
+        float lowest = 0;
+        for (int i = 0; i < tops.length; i++) {
+            tops[i] = Layout.origin(keys.get(i))[1] - keys.get(i).getTranslationY();
+            lowest = Math.max(lowest, tops[i]);
+        }
+        List<Integer> rows = new ArrayList<>();
+        for (float top : tops) if (!rows.contains(Math.round(top))) rows.add(Math.round(top));
+        java.util.Collections.sort(rows);
+        if (rows.size() != 4) return;
+        float pitch = (rows.get(3) - rows.get(0)) / 3f, wanted = width * 0.235f;
+        if (wanted <= pitch) return;
+        float[] move = new float[tops.length];
+        for (int i = 0; i < tops.length; i++) {
+            View key = keys.get(i);
+            move[i] = -(3 - rows.indexOf(Math.round(tops[i]))) * (wanted - pitch);
+            float top = key.getTop() + move[i];
+            for (View v = key; v != root && v.getParent() instanceof View; v = (View) v.getParent()) {
+                View up = (View) v.getParent();
+                if (top < 0 || top + key.getHeight() > up.getHeight()) return; // no room: leave them all
+                top += up.getTop();
+            }
+        }
+        for (int i = 0; i < move.length; i++) {
+            if (Math.abs(keys.get(i).getTranslationY() - move[i]) > 0.5f) keys.get(i).setTranslationY(move[i]);
+        }
+    }
+
+    /** A dark sheet behind whatever holds the keys. */
+    private void dim(View root) {
+        if (!(root instanceof ViewGroup)) return;
+        View branch = keys.get(0);
+        while (branch.getParent() != root && branch.getParent() instanceof View) branch = (View) branch.getParent();
+        if (dim == null) {
+            dim = new View(root.getContext());
+            View made = dim, above = branch;
+            root.post(() -> {
+                ViewGroup g = (ViewGroup) root;
+                if (made.getParent() == null) {
+                    g.addView(made, Math.max(0, g.indexOfChild(above)), new ViewGroup.LayoutParams(-1, -1));
+                }
+            });
+        }
+        dim.setBackgroundColor((look.dim * 255 / 100) << 24);
+        dim.setAlpha(branch.getAlpha());
+        dim.setVisibility(View.VISIBLE);
+    }
+
+    private void restore() {
+        if (dim != null) dim.setVisibility(View.GONE);
+        if (look.on) return; // only hidden: keep the keys ready for next time
+        for (java.util.Map.Entry<View, Drawable> e : stock.entrySet()) {
+            e.getKey().setTranslationY(0);
+            e.getKey().setBackground(e.getValue());
+        }
+        stock.clear();
+        set.clear();
     }
 
     /** True when no key, nor anything holding it, is scaled, so positions on screen are the real ones. */
@@ -109,7 +188,7 @@ final class Keypad {
                 if (apart > 20 * density) nearest = Math.min(nearest, apart);
             }
         }
-        return nearest * 0.42f;
+        return nearest * (look.on ? 0.45f : 0.42f);
     }
 
     private static boolean visible(View v) {

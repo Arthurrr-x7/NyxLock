@@ -7,6 +7,7 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import android.view.View;
 
 /** A see-through circle behind one number, brighter while it is pressed. */
 final class KeyCircle extends Drawable {
@@ -17,7 +18,19 @@ final class KeyCircle extends Drawable {
     private Shader edge;
     private float edgeX, edgeY, edgeRadius;
 
-    KeyCircle(float radius, float density) {
+    private final View view;
+    private PinLook look = new PinLook();
+    private Pane pane;
+    private int paneSize;
+
+    void setLook(PinLook next) {
+        if (next.encode().equals(look.encode())) return;
+        look = next;
+        invalidateSelf();
+    }
+
+    KeyCircle(View view, float radius, float density) {
+        this.view = view;
         this.radius = radius;
         this.density = density;
     }
@@ -32,6 +45,30 @@ final class KeyCircle extends Drawable {
     @Override
     public void draw(Canvas canvas) {
         float x = getBounds().exactCenterX(), y = getBounds().exactCenterY();
+        if (look.on) {
+            Backdrop.refresh(view.getContext());
+            int size = Math.round(radius * 2);
+            if (size < 4) return;
+            if (size != paneSize) {
+                paneSize = size;
+                pane = new Pane(PinLook.circle(size), size, size, 0, 0, density, Pane.FULL);
+            }
+            float[] at = Stretch.place(view);
+            float[] corner = {at[0] + (x - radius) * at[2], at[1] + (y - radius) * at[3], at[2], at[3]};
+            canvas.save();
+            canvas.translate(x - radius, y - radius);
+            boolean drawn = pane.draw(canvas, corner, 0xFFFFFFFF, look.blur, look.bend, look.clear, look.tint);
+            canvas.restore();
+            if (drawn) {
+                if (pressed) {
+                    paint.setShader(null);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0x66FFFFFF);
+                    canvas.drawCircle(x, y, radius, paint);
+                }
+                return;
+            }
+        }
         paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(pressed ? 0x73FFFFFF : 0x26FFFFFF);
