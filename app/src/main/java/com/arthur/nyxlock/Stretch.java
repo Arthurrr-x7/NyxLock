@@ -109,6 +109,8 @@ final class Stretch {
             View parent = (View) step.getParent();
             at[0] += step.getLeft() - parent.getScrollX();
             at[1] += step.getTop() - parent.getScrollY();
+            at[2] += step.getLeft() - parent.getScrollX(); // both points, or the size comes out wrong
+            at[3] += step.getTop() - parent.getScrollY();
         }
         DisplayMetrics screen = v.getResources().getDisplayMetrics();
         at[0] *= screen.widthPixels / (float) Math.max(1, page.getWidth());
