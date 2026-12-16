@@ -150,6 +150,8 @@ final class Editor extends View {
         return r;
     }
 
+    float widgetsTop, previewScale; // for the widget box; 0 while there is nowhere to show it
+
     private void refresh() {
         nextRefresh = android.os.SystemClock.uptimeMillis() + 150;
         sheet = previewing = false;
@@ -232,6 +234,20 @@ final class Editor extends View {
             invalidate();
         }
         digitsOnScreen.set(nextDigits);
+        // where the widget box goes: under the time, and under the date if that sits below it
+        widgetsTop = 0;
+        if (!fixed && !sheet && !previewing && !nextDigits.isEmpty()) {
+            View piece = digits.get(0).piece;
+            float[] unit = {0, 1};
+            toScreen(piece).mapVectors(unit);
+            previewScale = Math.abs(unit[1]);
+            widgetsTop = nextDigits.bottom;
+            int[] at = new int[2];
+            for (View date : Layout.dates(digits)) {
+                date.getLocationOnScreen(at);
+                if (at[1] > nextDigits.top) widgetsTop = Math.max(widgetsTop, at[1] + date.getHeight() * previewScale);
+            }
+        }
     }
 
     /** Looks for the pop-up panel and for the full screen preview, which has an Exit button. */

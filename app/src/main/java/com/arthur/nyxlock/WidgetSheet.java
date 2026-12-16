@@ -71,8 +71,12 @@ final class WidgetSheet {
         LinearLayout list = new LinearLayout(context);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding((int) (16 * d), 0, (int) (16 * d), (int) (28 * d));
+        styleChoice(list);
         quickPicks(list);
-        for (Catalog.Group group : Catalog.groups(context)) app(list, group);
+        for (Catalog.Group group : Catalog.groups(context)) {
+            if (Catalog.forLockScreen(group)) app(list, group);
+        }
+        list.setLayoutTransition(new android.animation.LayoutTransition()); // rows slide open
 
         ScrollView scroll = new ScrollView(context);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -83,10 +87,37 @@ final class WidgetSheet {
         Window window = dialog.getWindow();
         window.setBackgroundDrawable(new ColorDrawable(0));
         window.setGravity(Gravity.BOTTOM);
+        window.setWindowAnimations(android.R.style.Animation_InputMethod); // slides up and down
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.setDimAmount(0.5f);
         dialog.show();
+    }
+
+    private void styleChoice(LinearLayout list) {
+        LinearLayout row = new LinearLayout(context);
+        row.setBackground(round(0x14FFFFFF, 18));
+        row.setPadding((int) (3 * d), (int) (3 * d), (int) (3 * d), (int) (3 * d));
+        TextView[] both = {text("Liquid Glass", 13, 0xFFFFFFFF), text("Blend", 13, 0xFFFFFFFF)};
+        int now = android.provider.Settings.Secure.getInt(context.getContentResolver(), Widgets.STYLE, 0);
+        for (int i = 0; i < both.length; i++) {
+            final int index = i;
+            both[i].setGravity(Gravity.CENTER);
+            both[i].setBackground(i == now ? round(0x40FFFFFF, 15) : null);
+            both[i].setOnClickListener(v -> {
+                try {
+                    android.provider.Settings.Secure.putInt(context.getContentResolver(), Widgets.STYLE, index);
+                } catch (Throwable t) {
+                    Toast.makeText(context, "Could not save the style", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                for (int j = 0; j < both.length; j++) both[j].setBackground(j == index ? round(0x40FFFFFF, 15) : null);
+            });
+            row.addView(both[i], new LinearLayout.LayoutParams(0, (int) (32 * d), 1));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = (int) (14 * d);
+        list.addView(row, lp);
     }
 
     /** Our own widgets first, as in the video: round tiles with the name underneath. */

@@ -2,7 +2,6 @@ package com.arthur.nyxlock;
 
 import android.app.Activity;
 import android.graphics.drawable.GradientDrawable;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -12,62 +11,34 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.List;
+
 import de.robv.android.xposed.XposedBridge;
 
-/** A "Widgets" button next to Wallpaper, Depth and Effects in the lock screen editor. */
+/** The "+ Widget" box under the time in the lock screen editor, as on ColorOS. */
 final class EditorWidgets {
-    private static final String TAG = "nyxlock_widgets_button";
+    private static final String TAG = "nyxlock_widget_box";
+    private static final int MOST = 4;
 
     static void attach(Activity activity) {
         ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
         if (decor.findViewWithTag(TAG) != null) return;
         float d = activity.getResources().getDisplayMetrics().density;
-
-        LinearLayout button = new LinearLayout(activity);
-        button.setTag(TAG);
-        button.setOrientation(LinearLayout.VERTICAL);
-        button.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView icon = new TextView(activity);
-        icon.setText("\u229e");
-        icon.setTextSize(22);
-        icon.setTextColor(0xFFFFFFFF);
-        icon.setGravity(Gravity.CENTER);
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(0x26FFFFFF);
-        icon.setBackground(circle);
-        button.addView(icon, new LinearLayout.LayoutParams((int) (48 * d), (int) (48 * d)));
-        TextView label = new TextView(activity);
-        label.setText("Widgets");
-        label.setTextSize(12);
-        label.setTextColor(0x99FFFFFF);
-        label.setGravity(Gravity.CENTER);
-        button.addView(label);
-        button.setVisibility(View.GONE);
-        button.setElevation(21 * d);
-        button.setOnClickListener(v -> Arrange.show(activity,
-                Items.decode(Settings.Secure.getString(activity.getContentResolver(), Widgets.KEY)),
-                items -> {
-                    try {
-                        Settings.Secure.putString(activity.getContentResolver(), Widgets.KEY, Items.encode(items));
-                        Toast.makeText(activity, "Widgets saved", Toast.LENGTH_SHORT).show();
-                    } catch (Throwable t) {
-                        XposedBridge.log("NyxLock: could not save widgets: " + t);
-                        Toast.makeText(activity, "Could not save. Use the NyxLock app.", Toast.LENGTH_LONG).show();
-                    }
-                }));
-        decor.addView(button, new FrameLayout.LayoutParams((int) (72 * d), -2));
-
-        TextView[] effects = new TextView[1];
-        long[] next = new long[1];
+        LinearLayout box = new LinearLayout(activity);
+        box.setTag(TAG);
+        box.setGravity(Gravity.CENTER);
+        GradientDrawable edge = new GradientDrawable();
+        edge.setCornerRadius(16 * d);
+        edge.setColor(0x14FFFFFF);
+        edge.setStroke((int) Math.max(1, d), 0x66FFFFFF);
+        box.setBackground(edge);
+        box.setElevation(20 * d);
+        box.setVisibility(View.GONE);
+        decor.addView(box, new FrameLayout.LayoutParams(-2, (int) (52 * d)));
+        fill(activity, box);
         decor.getViewTreeObserver().addOnPreDrawListener(() -> {
             try {
-                long now = SystemClock.uptimeMillis();
-                if ((effects[0] == null || !effects[0].isShown()) && now >= next[0]) {
-                    next[0] = now + 500;
-                    effects[0] = find(decor);
-                }
-                follow(button, effects[0], d);
+                follow(activity, box, d);
             } catch (Throwable t) {
                 XposedBridge.log(t);
             }
@@ -75,37 +46,73 @@ final class EditorWidgets {
         });
     }
 
-    /** Sits level with the Effects button, one step to its right; hidden whenever that is. */
-    private static void follow(View button, TextView effects, float d) {
-        boolean show = effects != null && effects.isShown();
-        for (View v = effects; show && v.getParent() instanceof View; v = (View) v.getParent()) {
-            show = v.getAlpha() > 0.5f;
-        }
+    private static void follow(Activity activity, View box, float d) {
+        Editor editor = Editor.of(activity);
+        boolean show = editor != null && editor.widgetsTop > 0;
         int visibility = show ? View.VISIBLE : View.GONE;
-        if (button.getVisibility() != visibility) button.setVisibility(visibility);
-        if (!show || button.getWidth() == 0) return;
-        int[] at = new int[2], own = new int[2];
-        effects.getLocationOnScreen(at);
-        ((View) button.getParent()).getLocationOnScreen(own);
-        float x = at[0] - own[0] + effects.getWidth() / 2f + 66 * d - button.getWidth() / 2f;
-        float y = at[1] - own[1] + effects.getHeight() - button.getHeight();
-        x -= button.getLeft();
-        y -= button.getTop();
-        if (Math.abs(button.getTranslationX() - x) > 0.5f) button.setTranslationX(x);
-        if (Math.abs(button.getTranslationY() - y) > 0.5f) button.setTranslationY(y);
+        if (box.getVisibility() != visibility) box.setVisibility(visibility);
+        if (!show) return;
+        View parent = (View) box.getParent();
+        ViewGroup.LayoutParams p = box.getLayoutParams();
+        int wide = Math.round(parent.getWidth() * editor.previewScale * 0.86f);
+        if (p.width != wide) {
+            p.width = wide;
+            box.setLayoutParams(p);
+            return;
+        }
+        int[] own = new int[2];
+        parent.getLocationOnScreen(own);
+        float x = (parent.getWidth() - box.getWidth()) / 2f - box.getLeft();
+        float y = editor.widgetsTop + 8 * d - own[1] - box.getTop();
+        if (Math.abs(box.getTranslationX() - x) > 0.5f) box.setTranslationX(x);
+        if (Math.abs(box.getTranslationY() - y) > 0.5f) box.setTranslationY(y);
     }
 
-    private static TextView find(View v) {
-        if (v instanceof TextView) {
-            return "Effects".contentEquals(((TextView) v).getText()) && v.isShown() ? (TextView) v : null;
+    private static List<Items.Item> items(Activity a) {
+        return Items.decode(Settings.Secure.getString(a.getContentResolver(), Widgets.KEY));
+    }
+
+    private static void save(Activity a, LinearLayout box, List<Items.Item> items) {
+        try {
+            Settings.Secure.putString(a.getContentResolver(), Widgets.KEY, Items.encode(items));
+        } catch (Throwable t) {
+            XposedBridge.log("NyxLock: could not save widgets: " + t);
+            Toast.makeText(a, "Could not save widgets", Toast.LENGTH_LONG).show();
         }
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                TextView found = find(g.getChildAt(i));
-                if (found != null) return found;
-            }
+        fill(a, box);
+    }
+
+    /** A chip for each chosen widget (tap to remove), then the add button. */
+    private static void fill(Activity a, LinearLayout box) {
+        box.removeAllViews();
+        List<Items.Item> items = items(a);
+        for (Items.Item item : items) {
+            chip(a, box, "\u2212 " + Catalog.shortName(a, item.key), v -> {
+                List<Items.Item> now = items(a);
+                now.removeIf(i -> i.key.equals(item.key));
+                save(a, box, now);
+            });
         }
-        return null;
+        if (items.size() < MOST) {
+            chip(a, box, items.isEmpty() ? "\uff0b Widget" : "\uff0b", v -> WidgetSheet.show(a, items(a), item -> {
+                List<Items.Item> now = items(a);
+                now.add(item);
+                save(a, box, now);
+            }));
+        }
+    }
+
+    private static void chip(Activity a, LinearLayout box, String label, View.OnClickListener tap) {
+        float d = a.getResources().getDisplayMetrics().density;
+        TextView chip = new TextView(a);
+        chip.setText(label);
+        chip.setTextSize(12);
+        chip.setTextColor(0xFFFFFFFF);
+        chip.setSingleLine();
+        chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chip.setMaxWidth((int) (90 * d));
+        chip.setPadding((int) (8 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
+        chip.setOnClickListener(tap);
+        box.addView(chip);
     }
 }

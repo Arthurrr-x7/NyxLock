@@ -34,7 +34,10 @@ final class Widgets {
     static final String KEY = "nyxlock_widget_items";
     private static final String IDS = "nyxlock_widget_ids";
     private static final int HOST = 0x4E59;
-    static volatile String saved; // written by the NyxLock app
+    static volatile String saved; // written by the editor's widget box
+    static final String STYLE = "nyxlock_widget_blend";
+    static boolean blend; // Blend instead of Liquid Glass
+    int bottom; // where the widgets end on screen, 0 if there are none
     private static AppWidgetHost host;
 
     private FrameLayout overlay;
@@ -42,13 +45,45 @@ final class Widgets {
     private long nextText, retry;
     private boolean unbound;
 
-    void apply(ViewGroup container) {
+    /** Centred rows that follow the time. */
+    private void arrange(Context context, float top) {
+        float d = context.getResources().getDisplayMetrics().density;
+        int screenW = context.getResources().getDisplayMetrics().widthPixels;
+        int screenH = context.getResources().getDisplayMetrics().heightPixels;
+        float gap = 10 * d, room = screenW * 0.9f;
+        float y = Math.min(top + 12 * d, screenH * 0.78f);
+        bottom = 0;
+        int count = overlay.getChildCount();
+        for (int i = 0; i < count; ) {
+            float wide = -gap, high = 0;
+            int end = i;
+            while (end < count) {
+                ViewGroup.LayoutParams p = overlay.getChildAt(end).getLayoutParams();
+                if (end > i && wide + gap + p.width > room) break;
+                wide += gap + p.width;
+                high = Math.max(high, p.height);
+                end++;
+            }
+            float x = (screenW - wide) / 2;
+            for (; i < end; i++) {
+                View v = overlay.getChildAt(i);
+                if (v.getTranslationX() != x) v.setTranslationX(x);
+                if (v.getTranslationY() != y) v.setTranslationY(y);
+                x += v.getLayoutParams().width + gap;
+            }
+            y += high + gap;
+            bottom = Math.round(y);
+        }
+    }
+
+    void apply(ViewGroup container, float top) {
         View root = container.getRootView();
         String wanted = saved;
         if (!(root instanceof ViewGroup) || wanted == null || wanted.isEmpty() && (built == null || built.isEmpty())) {
             return;
         }
         Context context = container.getContext();
+        blend = Settings.Secure.getInt(context.getContentResolver(), STYLE, 0) != 0;
         long now = SystemClock.uptimeMillis();
         boolean stale = !Objects.equals(wanted, built) || overlay == null
                 || overlay.getParent() != null && overlay.getParent() != root || unbound && now >= retry;
@@ -60,7 +95,8 @@ final class Widgets {
             nextText = now + 1000;
             fill(context);
         }
-        String look = Liquid.on() + " " + Backdrop.version;
+        arrange(context, top);
+        String look = blend + " " + Backdrop.version;
         if (!look.equals(lastLook)) {
             lastLook = look;
             for (int i = 0; i < overlay.getChildCount(); i++) overlay.getChildAt(i).invalidate();
@@ -75,6 +111,7 @@ final class Widgets {
     }
 
     void hide() {
+        bottom = 0;
         if (overlay != null && overlay.getVisibility() != View.GONE) overlay.setVisibility(View.GONE);
     }
 
@@ -116,8 +153,6 @@ final class Widgets {
 
     private void fillOverlay(Context context, FrameLayout into, List<Items.Item> items) {
         float density = context.getResources().getDisplayMetrics().density;
-        int screenW = context.getResources().getDisplayMetrics().widthPixels;
-        int screenH = context.getResources().getDisplayMetrics().heightPixels;
         Map<String, Integer> ids = readIds(context);
         Map<String, Integer> kept = new HashMap<>();
         unbound = false;
@@ -138,12 +173,10 @@ final class Widgets {
                 tile.setTextColor(0xFFFFFFFF);
                 tile.setTextSize(14);
                 tile.setShadowLayer(4 * density, 0, density, 0x66000000);
-                tile.setBackground(new Plate(tile, item.w, item.h, Math.min(22, item.h / 2), 14));
+                tile.setBackground(new Plate(tile, item.w, item.h, Math.min(22, item.h / 2), 14, true));
                 view = tile;
             }
             into.addView(view, new FrameLayout.LayoutParams(w, h));
-            view.setTranslationX(item.x * screenW - w / 2f);
-            view.setTranslationY(item.y * screenH - h / 2f);
         }
         // give back the ids of widgets that were taken off
         for (Map.Entry<String, Integer> old : ids.entrySet()) {

@@ -29,6 +29,16 @@ final class Catalog {
         }
     }
 
+    private static final String[] NEEDED = {"deskclock", "calendar", "weather", "notes", "calculator",
+            "soundrecorder", "health", "fitness", "dialer", "contacts"};
+
+    /** Only the apps that make sense on a lock screen, as in ColorOS's list. */
+    static boolean forLockScreen(Group group) {
+        String key = group.keys.get(0);
+        for (String word : NEEDED) if (key.substring(0, key.indexOf('/')).contains(word)) return true;
+        return false;
+    }
+
     static AppWidgetProviderInfo info(Context c, String key) {
         if (!key.startsWith(Items.APP)) return null;
         ComponentName wanted = ComponentName.unflattenFromString(key.substring(Items.APP.length()));

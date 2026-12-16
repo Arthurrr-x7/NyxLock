@@ -40,7 +40,17 @@ final class LockScreen {
             layout.apply(digits);
             Liquid.apply(digits);
             shortcuts.apply(container.getRootView());
-            if (!keypad.showing) widgets.apply(container);
+            // only under the big and small digital clocks, never magazine or other designed styles
+            if (keypad.showing || digits.isEmpty() || digits.get(0).fixed || layout.shown.isEmpty()) {
+                widgets.hide();
+            } else {
+                float top = layout.shown.bottom;
+                for (View date : Layout.dates(digits)) {
+                    float[] at = Stretch.place(date);
+                    if (at[1] > layout.shown.top) top = Math.max(top, at[1] + date.getHeight() * at[3]);
+                }
+                widgets.apply(container, top);
+            }
             String report = digits.size() + " digit views, style " + layout.encode();
             if (!report.equals(lastReport)) {
                 lastReport = report;
@@ -99,6 +109,7 @@ final class LockScreen {
     /** Pushes notifications down when the clock reaches lower. They never move up, the date stays put. */
     int adjustBottom(int bottom) {
         try {
+            if (bottom > 0 && widgets.bottom > 0) bottom = Math.max(bottom, widgets.bottom);
             if (!layout.moved() || bottom <= 0 || container == null || layout.shown.isEmpty()
                     || layout.shown.equals(layout.base)) return bottom;
             // a designed style can fill the screen, so only the distance it was moved down counts

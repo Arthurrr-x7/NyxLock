@@ -19,8 +19,14 @@ final class Plate extends Drawable {
     private final int wide, high, round; // dp
     private final int blur; // of the glass
     private Pane pane;
+    private final boolean widget; // widgets have their own Liquid Glass or Blend choice
 
     Plate(View view, int wide, int high, int round, int blur) {
+        this(view, wide, high, round, blur, false);
+    }
+
+    Plate(View view, int wide, int high, int round, int blur, boolean widget) {
+        this.widget = widget;
         this.blur = blur;
         this.view = view;
         this.wide = wide;
@@ -38,7 +44,7 @@ final class Plate extends Drawable {
         float[] corner = {at[0] + left, at[1] + top};
         canvas.save();
         canvas.translate(left, top);
-        if (Liquid.on()) {
+        if (widget ? !Widgets.blend : Liquid.on()) {
             if (pane == null) pane = shape(w, h, radius, density);
             pane.draw(canvas, corner, 0xFFFFFFFF, blur, 100, 90, 0);
         } else {
