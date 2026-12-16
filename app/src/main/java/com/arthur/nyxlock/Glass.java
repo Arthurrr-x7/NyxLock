@@ -50,9 +50,9 @@ final class Glass {
 
     /**
      * back is the wallpaper, or null if it cannot be read; pixel (x, y) of the shape lies over back at
-     * (ox + x * step, oy + y * step). Returns ordinary (not premultiplied) ARGB.
+     * (ox + x * step, oy + y * stepY). Returns ordinary (not premultiplied) ARGB.
      */
-    static int[] paint(Shape s, int tint, int[] back, int bw, int bh, float ox, float oy, float step,
+    static int[] paint(Shape s, int tint, int[] back, int bw, int bh, float ox, float oy, float step, float stepY,
                        float refraction, float clear, float tinted) {
         int w = s.w, h = s.h;
         int[] out = new int[w * h];
@@ -77,7 +77,7 @@ final class Glass {
                 if (back != null) {
                     // the curved edge pulls in what lies beyond it, red a little less far than blue
                     float bend = curve * s.bevel * refraction;
-                    float px = x * step + ox, py = y * step + oy, qx = nx * bend * step, qy = ny * bend * step;
+                    float px = x * step + ox, py = y * stepY + oy, qx = nx * bend * step, qy = ny * bend * stepY;
                     r = (sample(back, bw, bh, px + qx * 0.97f, py + qy * 0.97f) >> 16) & 255;
                     g = (sample(back, bw, bh, px + qx, py + qy) >> 8) & 255;
                     b = sample(back, bw, bh, px + qx * 1.03f, py + qy * 1.03f) & 255;

@@ -223,7 +223,7 @@ final class Liquid {
     private static String key(View v) {
         float[] at = Stretch.place(v);
         int own = v instanceof TextView ? ((TextView) v).getCurrentTextColor() : 0;
-        return outline(v) + " " + own + " " + Math.round(at[0] / 2) + "," + Math.round(at[1] / 2) + " "
+        return outline(v) + " " + own + " " + Math.round(at[0] / 2) + "," + Math.round(at[1] / 2) + " " + at[2] + "," + at[3] + " "
                 + Backdrop.version + " " + Look.encode();
     }
 

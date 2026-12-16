@@ -95,10 +95,13 @@ final class Stretch {
         v.invalidate();
     }
 
-    /** Where the view's top left corner is on the full page, including how far we moved it. */
+    /**
+     * Where the view's top left corner is on the full page, including how far we moved it, and then how
+     * many screen pixels one of its own pixels covers across and down once it has been resized.
+     */
     static float[] place(View v) {
         View page = com.arthur.nyxlock.Layout.page(v);
-        float[] at = {0, 0};
+        float[] at = {0, 0, 100, 100}; // the corner, and a second point to measure the size by
         for (View step = v; step != page && step.getParent() instanceof View; step = (View) step.getParent()) {
             Matrix moved = step.getAnimationMatrix();
             if (moved != null) moved.mapPoints(at);
@@ -110,6 +113,10 @@ final class Stretch {
         DisplayMetrics screen = v.getResources().getDisplayMetrics();
         at[0] *= screen.widthPixels / (float) Math.max(1, page.getWidth());
         at[1] *= screen.heightPixels / (float) Math.max(1, page.getHeight());
+        float kx = (at[2] * screen.widthPixels / Math.max(1, page.getWidth()) - at[0]) / 100;
+        float ky = (at[3] * screen.heightPixels / Math.max(1, page.getHeight()) - at[1]) / 100;
+        at[2] = kx;
+        at[3] = ky;
         return at;
     }
 
